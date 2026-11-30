@@ -10,21 +10,26 @@ the same code.
 from __future__ import annotations
 
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from mcp.server import MCPServer
 
+import glosswork.auth as auth_module
 from glosswork.actor import BOOTSTRAP_PRINCIPAL_ID
 from glosswork.auth import PatTokenResolver
+from glosswork.config import Settings
 from glosswork.db import Database
 from glosswork.errors import TokenRefusedError
 from glosswork.services import ServiceBundle
 from glosswork.services.tokens import LAST_USED_COARSENESS
 from glosswork.timeutil import format_datetime, utc_now
 from tests.conftest import auth, make_actor, mint_scope_tokens
-from tests.mcp_support import memory_session, refusal_opening
+from tests.fake_relay import LiveRelay
+from tests.mcp_support import memory_session, raw_jsonrpc, refusal_opening
+from tests.relay_support import live_relay, relay_app  # noqa: F401 - fixture
 
 
 @pytest.fixture
@@ -299,3 +304,69 @@ async def test_an_unclassified_failure_is_uniform_across_surfaces_too(
     assert leak not in str(result.content)
     assert "records_secret_v3" not in str(result.structured_content)
     assert mcp_error["details"]["request_id"]
+
+
+# -------------------------------------- the no-credential message, hosted and not (change 57)
+
+#: The hosted text the maintainer approved with change 57's plan (Choice A1), with the base
+#: URL filled in. Written out here rather than built from the function under test.
+HOSTED_NO_CREDENTIAL = (
+    "This request carried no credential. Send a personal access token as "
+    "'Authorization: Bearer gw_pat_...'. Make one in this workspace's web app: sign in at "
+    "{base_url}, open Setup, and mint one under Personal access tokens."
+)
+
+#: ``_NO_CREDENTIAL_MESSAGE`` as it stood at ``e8f5121``, copied as a literal so the fence
+#: below compares against the text rather than against the constant itself (F2).
+SELF_HOSTED_NO_CREDENTIAL_AT_E8F5121 = (
+    "This request carried no credential. Send a personal access token as "
+    "'Authorization: Bearer gw_pat_...'. An administrator can mint one for you, or "
+    "create the first one out of band with 'python -m glosswork.admin mint-token'."
+)
+
+
+def test_no_credential_message_hosted(tmp_path: Path) -> None:
+    """A hosted workspace (email codes on) points the person at the web app, where a hosted
+    customer can mint, and never at a CLI they cannot run. The base URL's trailing slash is
+    dropped, so the address reads as the one the person signs in at."""
+    settings = Settings(
+        data_dir=tmp_path,
+        relay_url="https://relay.example.test",
+        relay_token="relay-token-for-a-message-test",
+        base_url="https://northwind.glosswork.app/",
+    )
+    assert settings.email_codes_enabled
+    message = auth_module.no_credential_message(settings)
+    assert message == HOSTED_NO_CREDENTIAL.format(base_url="https://northwind.glosswork.app")
+    assert "https://northwind.glosswork.app" in message
+    assert "mint-token" not in message
+
+
+def test_no_credential_message_hosted_mcp(tmp_path: Path, live_relay: LiveRelay) -> None:
+    """The text an agent actually receives: ``/mcp`` asked with no credential on an app
+    built the way a hosted tenant is. Only ``/mcp`` reaches this text (F1). The base URL is
+    the test client's own origin, because it also builds the ``/mcp`` Host allowlist."""
+    app = relay_app(tmp_path / "data", live_relay, base_url="http://testserver")
+    with TestClient(app) as bare:
+        answered = raw_jsonrpc(
+            bare,
+            "initialize",
+            {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "change-57", "version": "0"},
+            },
+        )
+    assert "result" not in answered, answered
+    assert answered["error"]["message"] == HOSTED_NO_CREDENTIAL.format(
+        base_url="http://testserver"
+    )
+
+
+def test_no_credential_message_self_hosted(tmp_path: Path) -> None:
+    """**A fence, not coverage** (F2): change 57 leaves the self-hosted text alone, so this
+    cannot fail on the unfixed tree. It is here so a later edit to the hosted branch cannot
+    move the self-hosted text unnoticed."""
+    settings = Settings(data_dir=tmp_path)
+    assert not settings.email_codes_enabled
+    assert auth_module.no_credential_message(settings) == SELF_HOSTED_NO_CREDENTIAL_AT_E8F5121

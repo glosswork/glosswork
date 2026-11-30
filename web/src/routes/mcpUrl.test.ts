@@ -39,6 +39,12 @@ describe("resolveMcpUrl", () => {
 describe("firstRunPrompt", () => {
   const url = "https://northwind.glosswork.app/mcp";
 
+  it("names the connection the person added, and no token it was never given (change 57)", () => {
+    const prompt = firstRunPrompt(url);
+    expect(prompt).not.toContain("token I gave you");
+    expect(prompt.startsWith(`Use the Glosswork connection I just added (${url}).`)).toBe(true);
+  });
+
   it("names the deployment's URL exactly once", () => {
     const occurrences = firstRunPrompt(url).split(url).length - 1;
     expect(occurrences).toBe(1);

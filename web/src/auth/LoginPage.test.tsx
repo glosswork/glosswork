@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
@@ -8,6 +8,8 @@ import { renderWithProviders } from "../test/renderWithProviders";
 import { RequireAuth } from "./RequireAuth";
 import { LoginPage } from "./LoginPage";
 import tileUrl from "../brand/mark-tile.svg";
+import { AUTH_MODES_TIMEOUT_MS } from "../api/auth";
+import { AUTH_MODES_MAX_AUTO_RETRIES, AUTH_MODES_RETRY_INTERVAL_MS } from "./authModesRetry";
 
 function ProtectedPage() {
   return <h1>Protected content</h1>;
@@ -253,6 +255,157 @@ describe("LoginPage", () => {
       release();
       expect(await screen.findByTestId("code-email")).toBeInTheDocument();
       expect(screen.queryByTestId("login-password")).not.toBeInTheDocument();
+    });
+  });
+
+  /**
+   * Change 57: a workspace that does not answer `auth/modes` once used to leave the page with
+   * the wordmark alone, no form, no message and no way on but a reload. Each test names the
+   * letter it has in the plan's checklist, step 2.
+   */
+  describe("when the workspace cannot be reached (change 57)", () => {
+    const UNREACHABLE = "We could not reach your workspace.";
+    const CODE_MODES = { standalone: false, oidc: false, email_code: true };
+    let modesCalls = 0;
+    let modesAnswer: () => Promise<Response> | Response = () => HttpResponse.json(CODE_MODES);
+
+    function serveModes() {
+      server.use(
+        http.get("/api/v1/auth/modes", () => {
+          modesCalls += 1;
+          return modesAnswer();
+        }),
+      );
+    }
+
+    const failWith = (status: number) => () =>
+      HttpResponse.json(
+        { error: { code: "unavailable", message: "origin", details: {} } },
+        { status },
+      );
+    const hang = () => new Promise<Response>(() => {});
+
+    /** Advances the faked clock and lets React and TanStack Query settle inside `act`. */
+    async function advance(ms: number) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    function noForm() {
+      expect(screen.queryByTestId("code-email")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("login-email")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("login-oidc")).not.toBeInTheDocument();
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+      modesCalls = 0;
+      modesAnswer = () => HttpResponse.json(CODE_MODES);
+    });
+
+    it("(a) says the workspace could not be reached and offers Try again, with no form", async () => {
+      modesAnswer = failWith(525);
+      serveModes();
+      renderWithProviders(<TestApp />, { route: "/protected", principal: null });
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "We could not reach your workspace. It may still be starting up. This usually takes a few seconds.",
+      );
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+      noForm();
+    });
+
+    it("(b) Try again brings up the sign-in form in place once the workspace answers", async () => {
+      modesAnswer = failWith(525);
+      serveModes();
+      const user = userEvent.setup();
+      renderWithProviders(<TestApp />, { route: "/protected", principal: null });
+
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      modesAnswer = () => HttpResponse.json(CODE_MODES);
+      await user.click(retry);
+
+      expect(await screen.findByTestId("code-email")).toBeInTheDocument();
+      expect(screen.queryByText(UNREACHABLE)).not.toBeInTheDocument();
+      expect(modesCalls).toBe(2);
+      // The same rendered tree, still the sign-in page: no navigation and no reload.
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^Glosswork$/);
+      expect(screen.queryByText("Protected content")).not.toBeInTheDocument();
+    });
+
+    it("(c) a request that never answers becomes the same message after the timeout", async () => {
+      vi.useFakeTimers();
+      modesAnswer = hang;
+      serveModes();
+      renderWithProviders(<TestApp />, { route: "/protected", principal: null });
+
+      await advance(AUTH_MODES_TIMEOUT_MS - 500);
+      expect(screen.queryByText(UNREACHABLE)).not.toBeInTheDocument();
+      await advance(1000);
+      expect(screen.getByRole("alert")).toHaveTextContent(UNREACHABLE);
+      expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+      noForm();
+    });
+
+    it("(d) brings up the form on its own once the workspace answers, with no click", async () => {
+      vi.useFakeTimers();
+      modesAnswer = failWith(525);
+      serveModes();
+      renderWithProviders(<TestApp />, { route: "/protected", principal: null });
+
+      await advance(100);
+      expect(screen.getByRole("alert")).toHaveTextContent(UNREACHABLE);
+      modesAnswer = () => HttpResponse.json(CODE_MODES);
+      await advance(AUTH_MODES_RETRY_INTERVAL_MS);
+
+      expect(screen.getByTestId("code-email")).toBeInTheDocument();
+      expect(screen.queryByText(UNREACHABLE)).not.toBeInTheDocument();
+      expect(modesCalls).toBe(2);
+    });
+
+    it("(e) does not retry on its own an error that waiting cannot fix", async () => {
+      vi.useFakeTimers();
+      modesAnswer = failWith(404);
+      serveModes();
+      renderWithProviders(<TestApp />, { route: "/protected", principal: null });
+
+      await advance(100);
+      expect(screen.getByRole("alert")).toHaveTextContent(UNREACHABLE);
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+      await advance(10_000);
+      expect(modesCalls).toBe(1);
+    });
+
+    it("(f) leaves Try again enabled while an automatic retry is in flight", async () => {
+      vi.useFakeTimers();
+      modesAnswer = failWith(525);
+      serveModes();
+      renderWithProviders(<TestApp />, { route: "/protected", principal: null });
+
+      await advance(100);
+      expect(screen.getByRole("alert")).toHaveTextContent(UNREACHABLE);
+      modesAnswer = hang;
+      await advance(AUTH_MODES_RETRY_INTERVAL_MS + 100);
+
+      expect(modesCalls).toBe(2);
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    });
+
+    it("(g) stops retrying on its own after the last automatic attempt", async () => {
+      vi.useFakeTimers();
+      modesAnswer = failWith(503);
+      serveModes();
+      renderWithProviders(<TestApp />, { route: "/protected", principal: null });
+
+      await advance(100);
+      for (let attempt = 0; attempt < AUTH_MODES_MAX_AUTO_RETRIES; attempt += 1) {
+        await advance(AUTH_MODES_RETRY_INTERVAL_MS);
+      }
+      expect(modesCalls).toBe(1 + AUTH_MODES_MAX_AUTO_RETRIES);
+      await advance(10_000);
+      expect(modesCalls).toBe(1 + AUTH_MODES_MAX_AUTO_RETRIES);
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
     });
   });
 });

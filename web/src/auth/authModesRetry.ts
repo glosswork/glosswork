@@ -1,0 +1,2 @@
+export const AUTH_MODES_RETRY_INTERVAL_MS = 5000;
+export const AUTH_MODES_MAX_AUTO_RETRIES = 24;

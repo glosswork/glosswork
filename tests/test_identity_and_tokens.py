@@ -267,6 +267,15 @@ def test_the_mint_route_takes_and_returns_the_agent_label(client: TestClient) ->
     assert by_name["desktop"]["agent_label"] == "claude-desktop"
 
 
+def test_the_mint_response_is_not_stored(client: TestClient) -> None:
+    """Change 57, F12: the one response that carries a token's plaintext tells browsers and
+    proxies not to keep it, as the bootstrap claim already does."""
+    response = client.post("/api/v1/access-tokens", json={"name": "no-store", "scope": "read"})
+    assert response.status_code == 201, response.text
+    assert response.json()["token"].startswith(TOKEN_PREFIX)
+    assert response.headers.get("cache-control") == "no-store"
+
+
 def test_a_token_minted_with_no_agent_label_publishes_it_as_null(client: TestClient) -> None:
     response = client.post("/api/v1/access-tokens", json={"name": "plain", "scope": "read"})
     assert response.status_code == 201, response.text

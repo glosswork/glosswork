@@ -1,9 +1,15 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { FirstRun } from "./FirstRun";
-import { renderWithProviders } from "../test/renderWithProviders";
+import { createQueryClient } from "../app/queryClient";
+import { AuthProvider } from "../auth/AuthProvider";
+import { DEFAULT_TEST_PRINCIPAL, renderWithProviders } from "../test/renderWithProviders";
+import { CREATOR_PRINCIPAL } from "../test/identityFixtures";
 
 /**
  * `docs/DESIGN.md` 8.5, the screen a fresh workspace opens on.
@@ -11,6 +17,10 @@ import { renderWithProviders } from "../test/renderWithProviders";
  * The copy is the reference still's (`docs/design/counterpart-firstrun-light.png`), less the
  * template clause: the still offers "Start with a template" and no template gallery exists.
  */
+const PLAINTEXT = "gw_pat_firstrunfirstrunfirstrunfirstrun";
+const KIT_URL = "https://github.com/glosswork/glosswork-connect#what-connects-without-any-of-this";
+let mintBodies: unknown[] = [];
+
 const server = setupServer(
   http.get("/api/v1/workspace", () =>
     HttpResponse.json({
@@ -20,12 +30,35 @@ const server = setupServer(
       mcp_url: "https://northwind.glosswork.app/mcp",
     }),
   ),
+  http.get("/api/v1/access-tokens", () => HttpResponse.json({ access_tokens: [] })),
+  http.post("/api/v1/access-tokens", async ({ request }) => {
+    const body = (await request.json()) as { name: string; scope: string; agent_label?: string };
+    mintBodies.push(body);
+    return HttpResponse.json(
+      {
+        id: `token-${mintBodies.length}`,
+        principal_id: DEFAULT_TEST_PRINCIPAL.id,
+        name: body.name,
+        token_prefix: "gw_pat_f",
+        scope: body.scope,
+        expires_at: null,
+        last_used_at: null,
+        revoked_at: null,
+        created_at: "2026-11-30T10:00:00",
+        created_by: DEFAULT_TEST_PRINCIPAL.id,
+        agent_label: body.agent_label ?? null,
+        token: PLAINTEXT,
+      },
+      { status: 201 },
+    );
+  }),
 );
 
 beforeAll(() => server.listen());
 afterEach(() => {
   server.resetHandlers();
   vi.restoreAllMocks();
+  mintBodies = [];
 });
 afterAll(() => server.close());
 
@@ -82,14 +115,120 @@ describe("FirstRun", () => {
     expect(screen.queryByText(/template/i)).not.toBeInTheDocument();
   });
 
-  it("explains what the prompt will do, in one paragraph", async () => {
+  it("says what to do in three numbered steps, in the order they are done (change 57)", async () => {
     renderWithProviders(<FirstRun />);
 
     expect(
       await screen.findByText(
-        "Nothing is set up yet, and that is the point. Paste this into the agent you already use. It will build the types and fields, explain each one, and offer to add your first records.",
+        "Nothing is set up yet, and that is the point. Your agent builds it. Three steps:",
       ),
     ).toBeInTheDocument();
+    const steps = within(screen.getByRole("list", { name: "Three steps" })).getAllByRole(
+      "listitem",
+    );
+    expect(steps).toHaveLength(3);
+    expect(steps[0]).toHaveTextContent(/^Make an access token for your agent\./);
+    expect(steps[1]).toHaveTextContent(
+      /^Add Glosswork to your agent with this address and that token\./,
+    );
+    expect(steps[2]).toHaveTextContent(/^Paste this into your agent\./);
+  });
+
+  it("links to the connection kit for how each agent is pointed at the address", async () => {
+    renderWithProviders(<FirstRun />);
+
+    const link = await screen.findByRole("link", {
+      name: "How to add it to Claude, Cursor and others",
+    });
+    expect(link).toHaveAttribute("href", KIT_URL);
+  });
+
+  it("shows the address on its own with a Copy address button", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    renderWithProviders(<FirstRun />);
+
+    const address = await screen.findByTestId("first-run-address");
+    expect(address).toHaveTextContent(/^https:\/\/northwind\.glosswork\.app\/mcp$/);
+    await user.click(screen.getByRole("button", { name: "Copy address" }));
+    expect(writeText).toHaveBeenCalledWith("https://northwind.glosswork.app/mcp");
+  });
+
+  it("makes a token on the screen: the highest scope allowed, the agent as name and label", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<FirstRun />);
+
+    const agent = await screen.findByLabelText("Which agent is this for?");
+    expect(agent).toHaveValue("claude");
+    await user.click(screen.getByRole("button", { name: "Make token" }));
+
+    const dialog = await screen.findByTestId("minted-token-dialog");
+    expect(within(dialog).getByTestId("minted-token-plaintext")).toHaveTextContent(PLAINTEXT);
+    expect(
+      within(dialog).getByText(
+        "You will not see this token again. Copy it now and store it somewhere safe.",
+      ),
+    ).toBeInTheDocument();
+    expect(mintBodies).toEqual([{ name: "claude", scope: "admin", agent_label: "claude" }]);
+    // The token never reaches the prompt or the page outside the dialog.
+    expect(screen.getByTestId("prompt-block-text")).not.toHaveTextContent(PLAINTEXT);
+  });
+
+  it("mints at a creator's ceiling too, which is admin", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<FirstRun />, { principal: CREATOR_PRINCIPAL });
+
+    await user.click(await screen.findByRole("button", { name: "Make token" }));
+    await screen.findByTestId("minted-token-dialog");
+    expect(mintBodies).toEqual([{ name: "claude", scope: "admin", agent_label: "claude" }]);
+  });
+
+  it("after Done says the token was made, links to Setup, and offers another only on request", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<FirstRun />);
+
+    await user.click(await screen.findByRole("button", { name: "Make token" }));
+    await user.click(
+      within(await screen.findByTestId("minted-token-dialog")).getByRole("button", {
+        name: "Done",
+      }),
+    );
+
+    expect(screen.queryByTestId("minted-token-dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText(PLAINTEXT)).not.toBeInTheDocument();
+    expect(screen.getByTestId("first-run-token-made")).toHaveTextContent(
+      "Token made. You can revoke it in Setup.",
+    );
+    expect(screen.getByRole("link", { name: "Setup" })).toHaveAttribute("href", "/workspace/setup");
+    expect(screen.queryByRole("button", { name: "Make token" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Make another" }));
+    expect(screen.getByRole("button", { name: "Make token" })).toBeInTheDocument();
+  });
+
+  it("keeps no copy of the plaintext in the query client after Done (F4)", async () => {
+    const user = userEvent.setup();
+    const queryClient = createQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider initialPrincipal={DEFAULT_TEST_PRINCIPAL}>
+          <MemoryRouter>
+            <FirstRun />
+          </MemoryRouter>
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Make token" }));
+    const dialog = await screen.findByTestId("minted-token-dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+
+    await vi.waitFor(() => {
+      const held = queryClient
+        .getMutationCache()
+        .getAll()
+        .some((mutation) => JSON.stringify(mutation.state).includes(PLAINTEXT));
+      expect(held).toBe(false);
+    });
   });
 
   it("renders nothing agent-flavoured that docs/DESIGN.md 5 forbids", async () => {

@@ -92,3 +92,5 @@ export function changeOwnPassword(
 export function startOidcLogin(): void {
   window.location.href = "/api/v1/auth/oidc/start";
 }
+
+export const AUTH_MODES_TIMEOUT_MS = 8000;

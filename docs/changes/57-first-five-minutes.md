@@ -408,6 +408,26 @@ default lifetime for a customer's credential is the maintainer's call.
      `e8f5121`, never the constant itself, which would compare the text with itself.
    - `tests/test_identity_and_tokens.py`: `test_the_mint_response_is_not_stored`: `POST
      /api/v1/access-tokens` answers 201 with `Cache-Control: no-store` (F12).
+   **Run on the unfixed tree, 2026-11-30, at `4df94ab` plus the new tests.** The three named
+   constants were added first, values only and no behaviour (`AUTH_MODES_TIMEOUT_MS` in
+   `web/src/api/auth.ts`; `AUTH_MODES_RETRY_INTERVAL_MS` and `AUTH_MODES_MAX_AUTO_RETRIES` in
+   `web/src/auth/authModesRetry.ts`), so each test fails on behaviour and not on an import.
+   `npx vitest run src/auth/LoginPage.test.tsx src/routes/FirstRun.test.tsx
+   src/routes/mcpUrl.test.ts src/setup/SetupPage.test.tsx` exited 1: 16 failed, 60 passed.
+   (a) no `role="alert"`; (b) no "Try again" button; (c) the "not yet" check before the timeout
+   passed and then no alert after it; (d), (e) and (f) no alert after the 525 or 404; (g)
+   `expected 1 to be 25`, one request and no automatic retry. The seven new FirstRun tests each
+   failed on the first missing element (the three-step sentence, the kit link,
+   `first-run-address`, the "Which agent is this for?" field, the "Make token" button). The
+   prompt test: `expected 'Connect to https://northwind.glosswor…' not to contain 'token I gave
+   you'`. Setup's mutation-cache test: `expected true to be false`, the cache still held the
+   plaintext after Done (F4 reproduced). `uv run pytest -q tests/test_pat_resolver.py
+   tests/test_identity_and_tokens.py -k "no_credential_message or mint_response_is_not_stored"`
+   exited 1, 4 failed: the hosted test and the fence with `AttributeError` (no
+   `no_credential_message` yet); the hosted `/mcp` test on the text, which still ended
+   "...'python -m glosswork.admin mint-token'."; the no-store test with `assert None ==
+   'no-store'`. The e2e test is not run on the unfixed tree: it needs the "Make token" button,
+   which does not exist there, so it would fail at its first locator; it is run at step 7.
 3. Extract `MintedTokenDialog` and `mintableScopes` (B1 only); run
    `npm --prefix web run test -- src/setup` and record it green before any other change. Then,
    under either option, Setup's mint mutation gets `gcTime: 0` and `reset()` on Done (F4), and
