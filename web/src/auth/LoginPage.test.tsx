@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { act, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
@@ -390,6 +390,16 @@ describe("LoginPage", () => {
 
       expect(modesCalls).toBe(2);
       expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+      // The message stays up while a retry runs: TanStack Query returns a query with no data
+      // to `pending` for every fetch, and the page once went blank for the length of each one.
+      expect(screen.getByRole("alert")).toHaveTextContent(UNREACHABLE);
+
+      // A retry the person starts is the one that greys the button out.
+      // `fireEvent` rather than `userEvent`, whose own delays wait on the faked clock.
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await advance(100);
+      expect(screen.getByRole("button", { name: "Trying…" })).toBeDisabled();
+      expect(screen.getByRole("alert")).toHaveTextContent(UNREACHABLE);
     });
 
     it("(g) stops retrying on its own after the last automatic attempt", async () => {

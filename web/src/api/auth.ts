@@ -43,8 +43,35 @@ export function getCurrentPrincipal(): Promise<CurrentPrincipal> {
   return apiRequest<CurrentPrincipal>("/me");
 }
 
-export function getAuthModes(): Promise<AuthModes> {
-  return apiRequest<AuthModes>("/auth/modes");
+/**
+ * How long `getAuthModes` waits before giving up (change 57). A request that never answers
+ * otherwise left the sign-in page with no form, no message and no way on. Eight seconds is a
+ * judgement, not a measurement: a hosted workspace's wake time is not measured (the plan's F9).
+ * Too short costs one extra cycle, since the abandoned request has still woken the workspace.
+ */
+export const AUTH_MODES_TIMEOUT_MS = 8000;
+
+/**
+ * `GET /api/v1/auth/modes`, abandoned after `AUTH_MODES_TIMEOUT_MS`.
+ *
+ * Takes TanStack Query's context so the query's own cancellation still reaches the request.
+ * The timeout is an `AbortController` and a `setTimeout` rather than `AbortSignal.timeout` and
+ * `AbortSignal.any`: the first does not advance under Vitest's fake timers, so the timeout
+ * could not be tested, and the second is missing from Safari before 17.4 (the plan's F8).
+ */
+export function getAuthModes({ signal }: { signal?: AbortSignal } = {}): Promise<AuthModes> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, AUTH_MODES_TIMEOUT_MS);
+  if (signal?.aborted) {
+    abort();
+  } else {
+    signal?.addEventListener("abort", abort, { once: true });
+  }
+  return apiRequest<AuthModes>("/auth/modes", { signal: controller.signal }).finally(() => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  });
 }
 
 export function login(email: string, password: string): Promise<CurrentPrincipal> {
@@ -92,5 +119,3 @@ export function changeOwnPassword(
 export function startOidcLogin(): void {
   window.location.href = "/api/v1/auth/oidc/start";
 }
-
-export const AUTH_MODES_TIMEOUT_MS = 8000;

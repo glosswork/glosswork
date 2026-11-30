@@ -578,7 +578,26 @@ one pass per plan, no second pass is due.
 
 ## Deviations from the approved plan
 
-None yet.
+- **D1 (step 2): the three named constants were added before the unfixed-tree run**, values
+  only, so the new tests failed on behaviour and not on an unresolved import (`AGENTS.md`,
+  Traps: a failure on module resolution measures nothing). Recorded under step 2.
+- **D2 (step 4): "unreachable" is read from `errorUpdateCount`, not from `isError`.** Test (f)
+  failed on the first build: with an automatic retry in flight, the page showed the wordmark
+  alone again. TanStack Query 5 returns a query that holds no data to `status: "pending"` for
+  every fetch, a retry after an error included (`fetchState` clears `error` when `data` is
+  undefined), so a page keyed on `isError` went blank for the length of each retry, up to the
+  8-second timeout. `useAuthModes` now reads "a request has failed and there is no answer yet"
+  (`data === undefined && errorUpdateCount > 0`), which stays true through a retry and turns
+  false on the first answer. The same reset also means the automatic interval re-arms after each
+  failure rather than ticking on a fixed cadence: the next attempt is 5 seconds after the last
+  one failed, which test (g) measures (25 requests, then none). Item 1's rules are otherwise as
+  approved.
+- **D3 (step 4): test (f) gained two assertions** beyond the plan's wording, because D2's defect
+  is what it would have missed: the alert is still shown while the automatic retry is in
+  flight, and a retry the person starts shows "Trying…" disabled with the alert still up. The
+  disabled assertion was seen to fail with `disabled={false}` put in place of
+  `disabled={retrying}` (`toBeDisabled` failed), then restored. It uses `fireEvent` rather than
+  `userEvent`, whose own delays wait on the faked clock and timed the test out.
 
 ## Durable content moved out of this plan
 

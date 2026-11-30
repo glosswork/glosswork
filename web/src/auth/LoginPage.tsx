@@ -7,23 +7,28 @@
  * A hosted workspace whose modes report `email_code` gets `CodeSignInForm` instead of the
  * password form (change 9). **While `modes` is loading the page renders no form at all**, so
  * a code workspace never flashes a password form it does not accept.
+ *
+ * **If `modes` cannot be read, the page says so** (change 57). It once drew the wordmark alone,
+ * with no message and no way on but a reload, which is what a new hosted customer saw on
+ * opening their workspace from its ready email. It now says the workspace could not be reached,
+ * offers Try again, and asks again on its own while waiting could help (`useAuthModes`).
  */
 import { useState, type FormEvent } from "react";
 import { Navigate, useLocation, useNavigate, type Location } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import { ApiError } from "../api/client";
-import { getAuthModes, startOidcLogin } from "../api/auth";
+import { startOidcLogin } from "../api/auth";
 import { Button } from "../ui/Button";
 import { fieldErrorClass, fieldLabelClass, inputClass } from "../ui/classes";
 import { useAuth } from "./useAuth";
 import { Wordmark } from "../brand/Wordmark";
 import { CodeSignInForm } from "./CodeSignInForm";
+import { useAuthModes } from "./useAuthModes";
 
 export function LoginPage() {
   const { status, login } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const { data: modes } = useQuery({ queryKey: ["auth-modes"], queryFn: getAuthModes });
+  const { modes, unreachable, retrying, retry } = useAuthModes();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -79,6 +84,25 @@ export function LoginPage() {
         <h1 className="mb-4 flex justify-center">
           <Wordmark size={40} />
         </h1>
+
+        {unreachable && (
+          <div className="space-y-4 text-center">
+            <p role="alert" data-testid="login-unreachable" className="text-base text-ink-2">
+              <strong className="font-semibold text-ink">We could not reach your workspace.</strong>{" "}
+              It may still be starting up. This usually takes a few seconds.
+            </p>
+            <Button
+              type="button"
+              variant="primary"
+              className="w-full justify-center"
+              data-testid="login-retry"
+              disabled={retrying}
+              onClick={() => void retry()}
+            >
+              {retrying ? "Trying…" : "Try again"}
+            </Button>
+          </div>
+        )}
 
         {showCode && <CodeSignInForm onSignedIn={goOn} />}
 
