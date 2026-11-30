@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
 
 from glosswork.actor import ActorContext
@@ -329,10 +329,14 @@ def revoke_invite(invite_id: str, actor: ActorDep, services: ServicesDep) -> dic
 
 @router.post("/access-tokens", status_code=201, dependencies=[require_scope("write")])
 def mint_access_token(
-    body: MintAccessTokenBody, actor: ActorDep, services: ServicesDep
+    body: MintAccessTokenBody, response: Response, actor: ActorDep, services: ServicesDep
 ) -> dict[str, Any]:
     """Mint a personal access token. The plaintext secret is returned here and only
     here: no subsequent read of this or any token ever includes it again."""
+    # ``no-store`` because this body carries a credential returned exactly once, as the
+    # bootstrap claim's does (change 57, F12). A comment rather than a docstring line: the
+    # docstring is this route's OpenAPI description, and `web/src/api/schema.ts` would move.
+    response.headers["Cache-Control"] = "no-store"
     minted = services.tokens.mint(
         actor,
         name=body.name,

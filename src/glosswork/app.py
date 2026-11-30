@@ -18,7 +18,7 @@ from starlette.routing import Route
 from starlette.staticfiles import StaticFiles
 
 from glosswork.actor import bootstrap_actor
-from glosswork.auth import PatTokenResolver, TokenResolver
+from glosswork.auth import PatTokenResolver, TokenResolver, no_credential_message
 from glosswork.config import ConfigError, Settings, load_settings
 from glosswork.db import Database, check_search_extensions
 from glosswork.errors import (
@@ -343,7 +343,11 @@ def create_app(
     # which is the payoff DD-8 was designed for. The resolver reaches the services lazily
     # through the same closure the MCP factory uses, because the bundle is not built until
     # the lifespan runs.
-    resolver = token_resolver or PatTokenResolver(_services)
+    # On a hosted workspace the no-credential refusal points at the web app rather than
+    # at a CLI the customer cannot run (change 57); a resolver passed in is used as given.
+    resolver = token_resolver or PatTokenResolver(
+        _services, no_credential_message=no_credential_message(settings)
+    )
     mcp = create_mcp_server(_services, resolver)
     # DD-5 mount shape: JSON responses (every tool is a short synchronous call),
     # stateless (the server never initiates requests). The SDK app is attached as a

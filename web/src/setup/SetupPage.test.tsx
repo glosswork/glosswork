@@ -5,8 +5,13 @@
  * The access-token cases assert against table markup.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
+import { createQueryClient } from "../app/queryClient";
+import { AuthProvider } from "../auth/AuthProvider";
+import { DEFAULT_TEST_PRINCIPAL } from "../test/renderWithProviders";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { SetupPage } from "./SetupPage";
@@ -67,6 +72,38 @@ describe("SetupPage", () => {
       );
       expect(within(newRow).queryByText(plaintext as string)).not.toBeInTheDocument();
       expect(within(newRow).getByText("gw_pat_z")).toBeInTheDocument();
+    });
+
+    it("keeps no copy of the plaintext in the query client after Done (change 57, F4)", async () => {
+      // Its own client rather than `renderWithProviders`, which does not hand its client back:
+      // the question is what that client still holds once the dialog is gone.
+      const user = userEvent.setup();
+      const queryClient = createQueryClient();
+      render(
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider initialPrincipal={DEFAULT_TEST_PRINCIPAL}>
+            <MemoryRouter>
+              <SetupPage />
+            </MemoryRouter>
+          </AuthProvider>
+        </QueryClientProvider>,
+      );
+
+      const card = await tokensCard();
+      await user.type(within(card).getByLabelText("Name"), "ci-runner");
+      await user.click(within(card).getByRole("button", { name: "Mint token" }));
+      const dialog = await screen.findByTestId("minted-token-dialog");
+      const plaintext = within(dialog).getByTestId("minted-token-plaintext").textContent as string;
+      expect(plaintext).toMatch(/^gw_pat_/);
+      await user.click(within(dialog).getByRole("button", { name: "Done" }));
+
+      await vi.waitFor(() => {
+        const held = queryClient
+          .getMutationCache()
+          .getAll()
+          .some((mutation) => JSON.stringify(mutation.state).includes(plaintext));
+        expect(held).toBe(false);
+      });
     });
 
     it(

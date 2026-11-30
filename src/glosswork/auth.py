@@ -33,6 +33,7 @@ from glosswork.errors import TokenRefusedError
 from glosswork.timeutil import format_datetime, utc_now
 
 if TYPE_CHECKING:  # pragma: no cover - import cycle avoidance only
+    from glosswork.config import Settings
     from glosswork.services import ServiceBundle
 
 __all__ = [
@@ -134,6 +135,29 @@ _NO_CREDENTIAL_MESSAGE = (
     "'Authorization: Bearer gw_pat_...'. An administrator can mint one for you, or "
     "create the first one out of band with 'python -m glosswork.admin mint-token'."
 )
+
+
+def no_credential_message(settings: Settings) -> str:
+    """What ``/mcp`` answers a request that carries no credential (change 57).
+
+    A hosted workspace is the email-code configuration: the product has no hosted flag
+    (hosted-only behaviour is configuration of the one image), and the control plane sets
+    the relay on every tenant. Its customer cannot run ``python -m glosswork.admin``, so the
+    text points at the web app, where a signed-in person mints a token. Every other
+    deployment keeps ``_NO_CREDENTIAL_MESSAGE`` unchanged. Both keep "carried no
+    credential", which existing assertions read. An agent relays this text to a person, so
+    it names the address to sign in at rather than a menu.
+    """
+    if not settings.email_codes_enabled:
+        return _NO_CREDENTIAL_MESSAGE
+    where = f"sign in at {settings.base_url.rstrip('/')}" if settings.base_url else "sign in"
+    return (
+        "This request carried no credential. Send a personal access token as "
+        "'Authorization: Bearer gw_pat_...'. Make one in this workspace's web app: "
+        f"{where}, open Setup, and mint one under Personal access tokens."
+    )
+
+
 _UNKNOWN_TOKEN_MESSAGE = (
     "This deployment cannot verify the presented bearer token. Check that the token "
     "was copied whole and has not been revoked; a token's secret is shown only once, "
@@ -159,13 +183,20 @@ class PatTokenResolver:
     bundle — the same lazy-services pattern the MCP server factory already uses.
     """
 
-    def __init__(self, get_services: Callable[[], ServiceBundle]) -> None:
+    def __init__(
+        self,
+        get_services: Callable[[], ServiceBundle],
+        no_credential_message: str = _NO_CREDENTIAL_MESSAGE,
+    ) -> None:
         self._get_services = get_services
+        # ``create_app`` passes ``no_credential_message(settings)``; the default is the
+        # self-hosted text, so a resolver built without settings answers as it always has.
+        self._no_credential_message = no_credential_message
 
     def resolve(self, authorization_header: str | None) -> TokenIdentity:
         token = bearer_token(authorization_header)
         if token is None:
-            raise TokenRefusedError(_NO_CREDENTIAL_MESSAGE, reason="missing")
+            raise TokenRefusedError(self._no_credential_message, reason="missing")
         services = self._get_services()
         row = services.tokens.resolve_secret(token)
         if row is None:

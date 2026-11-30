@@ -16,3 +16,10 @@ condition = "AND"
 paths = ['''^(?:container_tests|tests)/test_bootstrap_handoff\.py$''']
 regexTarget = "match"
 regexes = ['''n6QHcLmR2vTkX8pZwFdJbY4sA7eG3uNq''']
+
+[[allowlists]]
+description = "The first-run test's invented token fixture, which is not a credential anywhere"
+condition = "AND"
+paths = ['''^web/src/routes/FirstRun\.test\.tsx$''']
+regexTarget = "match"
+regexes = ['''^gw_pat_firstrunfirstrunfirstrunfirstrun$''']

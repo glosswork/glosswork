@@ -30,8 +30,11 @@ export function resolveMcpUrl(serverMcpUrl: string | null | undefined, origin: s
 }
 
 /**
- * The prompt a person pastes into the agent they already use. The copy is the reference still's
- * (`docs/design/counterpart-firstrun-light.png`), unchanged.
+ * The prompt a person pastes into the agent they already use, the screen's third step. The copy
+ * is the reference still's (`docs/design/counterpart-firstrun-light.png`) except its first
+ * sentence, which change 57 replaced: it spoke of a token the person had given the agent, and
+ * nobody had been given one. It now names the connection the person added in step 2, because the token belongs
+ * in that connection's header and never in the conversation.
  *
  * It is a function of the URL rather than a template two components fill in separately, because
  * the screen renders this string and the Copy button writes it, and those must be the same text
@@ -39,12 +42,13 @@ export function resolveMcpUrl(serverMcpUrl: string | null | undefined, origin: s
  *
  * It tells the agent to call `describe_capabilities` first for the reason
  * `docs/AGENT_ONBOARDING.md` section 3 gives: reading the grammar once, early, means never
- * guessing at it while also learning a schema. That tool is `admin`-scoped, which is the right
- * audience here -- the token an administrator mints for themselves on day one.
+ * guessing at it while also learning a schema. That tool needs only `read`; it is
+ * `create_object_type`, the prompt's real job, that needs `admin`, which is why first run's
+ * token is minted at the highest scope the person may hold (`useMintFirstToken`).
  */
 export function firstRunPrompt(mcpUrl: string): string {
   return (
-    `Connect to ${mcpUrl} with the token I gave you. Call describe_capabilities, then ask me ` +
+    `Use the Glosswork connection I just added (${mcpUrl}). Call describe_capabilities, then ask me ` +
     "what I want to keep track of and build it: real field types, select options with " +
     "descriptions, relations where two things are genuinely different things. Write every " +
     "description for the agent that reads it next."
