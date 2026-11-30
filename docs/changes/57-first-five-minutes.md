@@ -440,14 +440,27 @@ default lifetime for a customer's credential is the maintainer's call.
 7. The e2e first-run spec, functional project.
 8. Retire superseded assertions: any test reading the old paragraph or prompt.
 9. The whole of every suite once (Accept AC6 to AC12), then the visual project.
+   **Run 2026-11-30 at the build's last code commit (`4773760`).** AC6, `uv run pytest -q`, was
+   run once as `uv run pytest -q -p no:logging` (a flag that should not have been added): exit
+   1, 2382 passed, 3 xfailed, 1 failed, 1 error. The failure is `test_retired_names` flagging
+   `.claude/worktrees/account-context-backend/tests/test_retired_names.py`, an untracked
+   worktree outside this change that CI does not see. The error is `fixture 'caplog' not found`
+   in `test_operator_usage.py::test_no_content_reaches_the_operator`, caused by that flag
+   disabling pytest's logging plugin; `uv run pytest -q tests/test_operator_usage.py` without it
+   exited 0, 36 passed. AC7 `uv run ruff check .` exit 0. AC8 `uv run ruff format --check .`
+   exit 0. AC9 `uv run mypy src` exit 0. AC10 `npm --prefix web run test` exit 0, 111 files,
+   1318 tests. AC11 `npm --prefix web run lint` exit 0 and `npm --prefix web run typecheck` exit
+   0. AC12 `npm --prefix web run e2e -- --project=e2e` exit 0, 131 passed. AC13 `npm --prefix web
+   run e2e -- --project=visual` exit 0, 50 passed, no baseline file changed.
 10. Closeout: specifications per "What changes" item 6, this file deleted, in two commits.
 
 ## Accept
 
 Each is one command, run from the repository root, its exit code read directly.
 
-- **AC1** (clause 1): `npm --prefix web run test -- src/auth/LoginPage.test.tsx` exits 0, and its
-  output names tests (a), (c) and (e) from checklist step 2.
+- **AC1** (clause 1): `npm --prefix web run test -- src/auth/LoginPage.test.tsx
+  --reporter=verbose` exits 0, and its output names tests (a), (c) and (e) from checklist step 2
+  (D8).
 - **AC2** (clause 2): the same run names tests (b), (d), (f) and (g).
 - **AC3** (clause 3, the screen): `npm --prefix web run test -- src/routes/FirstRun.test.tsx
   src/routes/mcpUrl.test.ts src/setup/SetupPage.test.tsx` exits 0, including the mutation-cache
@@ -476,7 +489,8 @@ Each is one command, run from the repository root, its exit code read directly.
 ## Baseline repaint
 
 Expected: **0**. The one login baseline frames the loaded form (P13), which this change does not
-alter, and first run has no baseline. Actual: not yet run.
+alter, and first run has no baseline. Actual: **0**. The visual project passed (50) and
+`git status --short` showed no baseline written.
 
 ## Adversarial pass
 
@@ -628,6 +642,9 @@ one pass per plan, no second pass is due.
   Step 8's sweep, `grep -rn "token I gave you\|Paste this into the agent you already use\|offer
   to add your first records"` over `web/src web/e2e tests src`, finds nothing else that reads
   the old paragraph or prompt; `docs/DESIGN.md` is the closeout's (item 6).
+- **D8 (step 9): AC1 and AC2 name `--reporter=verbose`.** Vitest's default reporter prints only
+  the file and the tally when every test in it passes, so AC1 as written exited 0 with output
+  that named no test. With `--reporter=verbose` it names all seven, (a) to (g).
 
 ## Durable content moved out of this plan
 
