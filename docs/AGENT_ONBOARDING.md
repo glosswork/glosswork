@@ -20,8 +20,8 @@ streamable HTTP. Every call carries a personal access token (a PAT):
 Authorization: Bearer gw_pat_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
-An administrator mints the token (`POST /api/v1/access-tokens` or the operator CLI's
-`mint-token`). It is shown once, at mint time, and cannot be recovered afterward, only replaced.
+An administrator mints the token (in the web app, on the first-run screen or under Setup; or
+`POST /api/v1/access-tokens`; or the operator CLI's `mint-token`). It is shown once, at mint time, and cannot be recovered afterward, only replaced.
 
 A token carries exactly one scope, and scopes are strictly ordered:
 

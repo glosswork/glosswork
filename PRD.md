@@ -390,20 +390,20 @@ Full tool catalog: [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md).
 
 ### 6.9 Identity, authentication, and attribution
 
-- **FR-I1.** Two authentication modes selected by configuration: `oidc` (Okta, authorization code
-  flow with PKCE) and `standalone` (local email plus password with a bootstrap admin created on
-  first run). Both may be enabled simultaneously. The first administrator comes from the operator
-  CLI, from `GW_BOOTSTRAP_ADMIN_*` at first start, or, where `GW_BOOTSTRAP_SECRET` is set, from a
-  single `POST /api/v1/bootstrap` that answers with an `admin` token and this deployment's MCP and
-  sign-in addresses, so a program that provisioned the container can connect an agent without
-  running a command inside it (DD-37). The local login endpoint is rate limited on
-  **two** windows over one period (`GW_LOGIN_WINDOW_SECONDS`): one keyed on the (email, source
-  address) pair, so an attacker cannot lock a real owner out from everywhere, and one keyed on
-  the **source address alone** (DD-14), because varying the email would otherwise buy a fresh
-  bucket and a full Argon2id verification on every request. Both are counted before
-  the credential is looked up, so neither can become an account-existence oracle; a successful
-  login clears the pair window only. A hosted workspace may sign people in by emailed code instead
-  (FR-I18); password sign-in is then off, and the bootstrap claim's password is one nobody holds.
+- **FR-I1.** Two authentication modes selected by configuration: `oidc` (Okta, authorization code flow
+  with PKCE) and `standalone` (local email plus password with a bootstrap admin created on first run).
+  Both may be enabled simultaneously. The first administrator comes from the operator CLI, from
+  `GW_BOOTSTRAP_ADMIN_*` at first start, or, where `GW_BOOTSTRAP_SECRET` is set, from a single `POST
+  /api/v1/bootstrap` that answers with an `admin` token and this deployment's MCP and sign-in
+  addresses, so a program that provisioned the container can connect an agent without running a
+  command inside it (DD-37). The local login endpoint is rate limited on **two** windows over one
+  period (`GW_LOGIN_WINDOW_SECONDS`): one keyed on the (email, source address) pair, so an attacker
+  cannot lock a real owner out from everywhere, and one keyed on the **source address alone** (DD-14),
+  because varying the email would otherwise buy a fresh bucket and a full Argon2id verification on
+  every request. Both are counted before the credential is looked up, so neither can become an
+  account-existence oracle; a successful login clears the pair window only. A hosted workspace may
+  sign people in by emailed code instead (FR-I18); password sign-in is then off, and the bootstrap
+  claim's password is one nobody holds. Sign-in reports an unreachable workspace and retries.
 - **FR-I2.** OIDC group-to-role mapping is configurable, so Okta group membership can grant the
   administrator role (`GW_OIDC_ADMIN_GROUPS`) and the creator role
   (`GW_OIDC_CREATOR_GROUPS`); `admin` wins when an identity is in both, and an unmatched identity

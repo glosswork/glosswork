@@ -486,7 +486,8 @@ and a 13px `ink-2` caption; three across, `auto-fit, minmax(150px, 1fr)`.
 ### 7.10 Prompt block
 
 The copyable text on the first-run screen. `surface` card, sans 14px, with API names in mono
-inside it, and a `Copy` button top-right that leaves 76px of right padding.
+inside it, and a `Copy` button top-right that leaves 76px of right padding. The text names the
+connection the person has just added and never a token (8.5).
 
 ### 7.11 Gloss panel
 
@@ -784,10 +785,28 @@ the sentence above has nouns to use (DD-25), and the list became a bounded page.
 ### 8.5 First run
 
 **New.** When `list_object_types` is empty, `/` renders the first-run screen: the question
-"What do you want to keep track of?" in the display face at `--text-5xl`; one paragraph; the
-prompt block with the deployment's real MCP URL and a Copy button; a link to the schema editor
-for building by hand. The copy of the prompt is the text in the reference still
-(`docs/design/counterpart-firstrun-light.png`).
+"What do you want to keep track of?" in the display face at `--text-5xl`; a lead sentence and
+**three numbered steps**; a link to the schema editor for building by hand. The steps are:
+(1) **Make an access token** for your agent, on the screen: one field, "Which agent is this
+for?", filled in as `claude`, and a Make token button. It mints through the same
+`POST /api/v1/access-tokens` as Setup, at the highest scope the person may hold (`admin` for an
+administrator or a creator, by the same `mintableScopes` rule Setup uses), with no expiry and the
+field's value as the token's name and agent label. The token is shown once in Setup's dialog and
+is kept nowhere after Done (FR-I4); the step then reads "Token made. You can revoke it in Setup."
+with "Make another". (2) **Add Glosswork to your agent** with this address and that token: the
+deployment's real MCP URL on its own line with a Copy button, and a link to the connection kit,
+which is the one place that says how each agent is configured. (3) **Paste this into your
+agent**: the prompt block, which reads "Use the Glosswork connection I just added ({address})"
+and never mentions a token. The copy of the prompt is the text in the reference still
+(`docs/design/counterpart-firstrun-light.png`) in its layout, not its first sentence.
+
+**The sign-in page has an unreachable state.** When the `auth-modes` request fails or takes more
+than eight seconds, the card shows the wordmark, "We could not reach your workspace. It may still
+be starting up. This usually takes a few seconds." as an alert, and a Try again button, and asks
+again by itself every five seconds (up to 24 times) for failures that waiting can fix: no
+response, the timeout, or a status of 500 or above. The form replaces the message in place the
+moment the workspace answers, with no reload. While loading, nothing but the wordmark shows, so a
+workspace that signs in by code never flashes a password form.
 
 *Seven things the paragraph above does not say, recorded here rather than left to be
 rediscovered:*

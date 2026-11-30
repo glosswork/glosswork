@@ -58,7 +58,12 @@ an expiry and an agent label (FR-I4). A label that is blank or longer than
 The token is resolved on every call: unknown, revoked, expired, or belonging to a deactivated
 principal is refused before dispatch with a JSON-RPC `INVALID_REQUEST` error saying which. **A
 request carrying no credential is refused on every request method that returns data — the
-`initialize` handshake included, not merely every call after it.**
+`initialize` handshake included, not merely every call after it.** The refusal's text depends on
+the deployment. Where email codes are on, which is every hosted workspace, it says to make a
+token in the workspace's web app (sign in at the base URL, open Setup, mint one under Personal
+access tokens), because a hosted customer cannot run the operator CLI. Everywhere else it names
+the CLI's `mint-token`, unchanged. Both texts say the request "carried no credential". The mint
+response (`POST /api/v1/access-tokens`) is sent with `Cache-Control: no-store`.
 
 The rule is stated as the server rather than as a list (DD-15), because a list of gated methods is
 how an open one gets missed: **every request method this server registers demands a resolvable
