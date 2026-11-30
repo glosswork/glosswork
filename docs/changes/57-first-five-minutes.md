@@ -603,6 +603,22 @@ one pass per plan, no second pass is due.
   `findByText(url)`, which found two elements once step 2 showed the address on its own beside
   the prompt. Each now asserts the URL in the address line and in the prompt. Their subject is
   unchanged; this is the retirement step 8 names, done when it went red.
+- **D5 (step 6): the hosted text with no `GW_BASE_URL` reads "sign in, open Setup"**, the
+  approved sentence with "at {base URL}" dropped. Item 4 asked for "this workspace's web app"
+  when no base URL is set, and the approved sentence already says that, so nothing else is
+  added. No hosted workspace runs without a base URL (the control plane's readiness check is
+  `GET <GW_BASE_URL>/readyz`, P14), so this branch is reached only by a self-hosted operator
+  who wires a relay and no base URL; it is covered by the function, not by a test.
+- **D6 (step 7): the e2e test also asserts `result.isError` is not true, and that is the
+  assertion that makes "a working token" fail.** The plan asked for "a JSON-RPC `result` and no
+  `error`" on each call. A scope refusal is not a JSON-RPC error: with first run's hook changed
+  to mint `read`, `create_object_type` answered `result` with `isError: true` and
+  `insufficient_scope`, so the plan's two assertions passed and only the third failed (measured,
+  `npm --prefix web run e2e -- --project=e2e first-run.spec.ts -g "builds a type"` exit 1 at
+  `expect(built.result?.isError).not.toBe(true)`; the hook was restored). The test also makes
+  its own grantless creator with a fresh address, because the type it builds would take first
+  run away from the spec's other two tests' shared creator on a retry. The existing Copy test
+  now names its button with `exact: true`, because "Copy address" also matches "Copy".
 
 ## Durable content moved out of this plan
 
