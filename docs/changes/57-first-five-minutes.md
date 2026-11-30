@@ -453,6 +453,8 @@ default lifetime for a customer's credential is the maintainer's call.
    0. AC12 `npm --prefix web run e2e -- --project=e2e` exit 0, 131 passed. AC13 `npm --prefix web
    run e2e -- --project=visual` exit 0, 50 passed, no baseline file changed.
 10. Closeout: specifications per "What changes" item 6, this file deleted, in two commits.
+    **Done 2026-11-30:** the first commit is this section and this line; the second moves the
+    content named under "Durable content moved out of this plan" and deletes this file.
 
 ## Accept
 
@@ -648,4 +650,18 @@ one pass per plan, no second pass is due.
 
 ## Durable content moved out of this plan
 
-Not yet. See "What changes", item 6.
+Moved in the closeout's second commit, as "What changes" item 6 says:
+
+- `docs/DESIGN.md` 8.5 (First run): the screen is three numbered steps (make an access token,
+  add Glosswork to the agent with the address and that token, paste the prompt). The token is made
+  on the screen, shown once in Setup's dialog, never put in the prompt, and kept nowhere after
+  Done. The prompt names the connection and not a token. A link to the connection kit stands for
+  how each agent is configured. The sign-in page's unreachable state is recorded there too.
+- `docs/DESIGN.md` 7.10 (Prompt block): the first-run prompt no longer claims a token was given.
+- `docs/MCP_TOOLS.md`, "Personal access tokens": on a deployment with email codes on, the
+  no-credential refusal points at the web app and not at the operator CLI; elsewhere it is
+  unchanged. The mint response carries `Cache-Control: no-store`.
+- `docs/AGENT_ONBOARDING.md` section 1: the token is minted in the web app or by the CLI.
+- `PRD.md` FR-I1: the sign-in page says when the workspace could not be reached and retries.
+
+No design decision was added or changed, so `docs/DESIGN_DECISIONS.md` is untouched.
