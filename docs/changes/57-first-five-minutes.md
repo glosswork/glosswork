@@ -11,8 +11,12 @@
 
 **Lane: full.** It changes how a person gets a personal access token (a security boundary), and
 it changes text a customer reads, including MCP error copy, which `CONTRIBUTING.md` lists as work
-that does not delegate. **Two design choices are put to the maintainer below ("Choices for the
-maintainer") and nothing past checklist step 1 is built until both are answered.**
+that does not delegate.
+
+**Approved by the maintainer on 2026-11-30**, on this file at `7e954c5`: Choice A is **A1**,
+Choice B is **B1**, and F12's `Cache-Control: no-store` on the mint response is **added** to this
+change ("What changes", item 6). A default expiry was offered and **not** chosen: first-run tokens
+have no expiry, as below. The text below is the approved plan with those answers folded in.
 
 ## Why
 
@@ -162,8 +166,8 @@ The page's error state and retry (this change) is what a customer sees in either
 
 ## Choices for the maintainer
 
-Both are asked before building. The plan's text below is written for the recommended option of
-each and changes in place if the other is chosen.
+**Answered 2026-11-30: A1 and B1, and the no-store header added; no default expiry.** A2 and B2
+are kept below as the alternatives that were weighed.
 
 ### Choice A: the wording of the first screen and of the sign-in error
 
@@ -320,7 +324,14 @@ default lifetime for a customer's credential is the maintainer's call.
    Both texts keep the phrase "carried no credential", which three existing assertions read
    (P7). **Only `/mcp` reaches this text** (F1): a REST request with no credential is answered
    by the middleware's own text, which names no CLI and does not change.
-5. **Specifications, at closeout.** `docs/DESIGN.md` 8.5 gains the steps, the token step and the
+5. **The mint response is not stored** (`src/glosswork/routes/identity.py`, F12, added at
+   approval). `POST /api/v1/access-tokens` sets `Cache-Control: no-store` on its response, as
+   `routes/bootstrap.py:100` does for the bootstrap credential. It covers Setup's mint and first
+   run's alike, since both use this route. The route takes FastAPI's `Response` and sets the header;
+   its docstring is its OpenAPI description, so the reason is a comment rather than a docstring
+   edit, and `web/src/api/schema.ts` does not move. Nothing else about the route changes: body,
+   status, scope dependency, ceilings and audit.
+6. **Specifications, at closeout.** `docs/DESIGN.md` 8.5 gains the steps, the token step and the
    link; 7.10's prompt copy follows. `docs/MCP_TOOLS.md`'s "Personal access tokens" paragraph
    says how the message differs on a deployment with email codes on, and
    `docs/AGENT_ONBOARDING.md` section 1's "An administrator mints the token" sentence names the
@@ -330,9 +341,10 @@ default lifetime for a customer's credential is the maintainer's call.
 ## What does not change
 
 - The sign-in forms themselves, the email-code flow, OIDC, and the session and CSRF rules.
-- The access-token API, its ceilings, its storage and its audit. No backend route is added or
-  changed. The Setup page's form and table behave as before, with one exception: its mint
-  mutation no longer keeps the plaintext in the query client's memory after Done (item 3, F4).
+- The access-token API, its ceilings, its storage and its audit. No backend route is added. The
+  mint route's response gains one header and nothing else (item 5). The Setup page's form and
+  table behave as before, with one exception: its mint mutation no longer keeps the plaintext in
+  the query client's memory after Done (item 3, F4).
 - The first-run screen's conditions: who sees it (`IndexRoute`, non-members only), the question,
   its size and colour, the server-composed address (`resolveMcpUrl`), and the schema-editor link.
 - The self-hosted no-credential text, byte for byte, and every other refusal message in
@@ -394,6 +406,8 @@ default lifetime for a customer's credential is the maintainer's call.
      and `test_no_credential_message_self_hosted`, **a fence, not counted as coverage** (F2):
      with codes off the text equals a **string literal** copied from `src/glosswork/auth.py` at
      `e8f5121`, never the constant itself, which would compare the text with itself.
+   - `tests/test_identity_and_tokens.py`: `test_the_mint_response_is_not_stored`: `POST
+     /api/v1/access-tokens` answers 201 with `Cache-Control: no-store` (F12).
 3. Extract `MintedTokenDialog` and `mintableScopes` (B1 only); run
    `npm --prefix web run test -- src/setup` and record it green before any other change. Then,
    under either option, Setup's mint mutation gets `gcTime: 0` and `reset()` on Done (F4), and
@@ -402,10 +416,11 @@ default lifetime for a customer's credential is the maintainer's call.
 5. First-run screen and prompt; run the FirstRun and mcpUrl tests.
 6. `no_credential_message` and its wiring; run the resolver tests and `tests/test_mcp_scope.py`
    and `tests/test_operator_backup.py`.
+6b. `Cache-Control: no-store` on the mint route (F12); run `tests/test_identity_and_tokens.py`.
 7. The e2e first-run spec, functional project.
 8. Retire superseded assertions: any test reading the old paragraph or prompt.
 9. The whole of every suite once (Accept AC6 to AC12), then the visual project.
-10. Closeout: specifications per "What changes" item 5, this file deleted, in two commits.
+10. Closeout: specifications per "What changes" item 6, this file deleted, in two commits.
 
 ## Accept
 
@@ -423,6 +438,8 @@ Each is one command, run from the repository root, its exit code read directly.
 - **AC5** (clause 4): `uv run pytest -q tests -k no_credential_message` exits 0 and collects at
   least the two hosted tests of checklist step 2. The self-hosted test runs in the same command
   and is a fence, not counted (F2).
+- **AC5a** (F12, added at approval): `uv run pytest -q tests/test_identity_and_tokens.py -k
+  mint_response_is_not_stored` exits 0 and collects one test.
 - **AC5b** (clause 3, the old text is gone): `test -d web/src && ! grep -rn "token I gave you"
   web/src` exits 0.
 - **AC6**: `uv run pytest -q` exits 0.
@@ -520,15 +537,15 @@ that depends on behaviour was reproduced on this branch's base with throwaway te
   **Accepted**, recorded in Constraints. (b) `mcpUrl.ts:42` calls `describe_capabilities`
   `admin`-scoped; it is `read`. **Corrected** in item 3. (c) `docs/AGENT_ONBOARDING.md` section 1
   says an administrator mints a token over the API or the CLI and does not name the web app.
-  **Added** to item 5.
+  **Added** to item 6.
 - **F12. The mint response carries no `Cache-Control: no-store`.** Measured: `POST
   /api/v1/access-tokens` answered 201 with the plaintext and no `Cache-Control` header, while the
   bootstrap, usage and operator-backup routes set `no-store` (`routes/bootstrap.py:100`).
   `docs/DEPLOYMENT.md`'s "do not log it" sentence is about the bootstrap claim, not this route.
   The practical risk is low: browsers and shared caches do not store a `POST` answer that
   carries no freshness information. It is true of Setup today and B1 does not change it.
-  **Disposition:** not folded in, because this change adds or changes no backend route. Reported
-  on the task, for the maintainer to add to this change at approval or to leave.
+  **Disposition:** reported on the task for the maintainer to add or leave. **Added at approval
+  (2026-11-30)** as "What changes" item 5, with its own test and AC5a.
 
 **Checked and not a finding.** The self-hosted text stays byte for byte under the design as
 amended (F2 is how that is now proven). B1 adds no backend route and cannot mint above the
@@ -541,8 +558,8 @@ one pass per plan, no second pass is due.
 
 ## Deviations from the approved plan
 
-None yet. The plan is not yet approved.
+None yet.
 
 ## Durable content moved out of this plan
 
-Not yet. See "What changes", item 5.
+Not yet. See "What changes", item 6.
