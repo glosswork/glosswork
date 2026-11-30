@@ -15,9 +15,9 @@
  *
  * **Who sees it** is the role, not the empty list. See `IndexRoute`.
  *
- * **Three numbered steps** (change 57). The screen once handed over a prompt that said "with the
- * token I gave you" and offered no token, so a new customer met their first screen with no way
- * on. It now names each thing to do, in order: make an access token here (`useMintFirstToken`),
+ * **Three numbered steps** (change 57). The screen once handed over a prompt that spoke of a
+ * token already given and offered no token, so a new customer met their first screen with no
+ * way on. It now names each thing to do, in order: make an access token here (`useMintFirstToken`),
  * add Glosswork to the agent with this address and that token (how each agent does that is the
  * connection kit's subject, so the screen links to it rather than restating it), then paste the
  * prompt. The token is shown once, in the same dialog Setup uses, and never reaches the prompt.

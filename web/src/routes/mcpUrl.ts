@@ -32,8 +32,8 @@ export function resolveMcpUrl(serverMcpUrl: string | null | undefined, origin: s
 /**
  * The prompt a person pastes into the agent they already use, the screen's third step. The copy
  * is the reference still's (`docs/design/counterpart-firstrun-light.png`) except its first
- * sentence, which change 57 replaced: it said "with the token I gave you", and nobody had been
- * given one. It now names the connection the person added in step 2, because the token belongs
+ * sentence, which change 57 replaced: it spoke of a token the person had given the agent, and
+ * nobody had been given one. It now names the connection the person added in step 2, because the token belongs
  * in that connection's header and never in the conversation.
  *
  * It is a function of the URL rather than a template two components fill in separately, because

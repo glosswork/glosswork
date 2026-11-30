@@ -619,6 +619,15 @@ one pass per plan, no second pass is due.
   its own grantless creator with a fresh address, because the type it builds would take first
   run away from the spec's other two tests' shared creator on a retry. The existing Copy test
   now names its button with `exact: true`, because "Copy address" also matches "Copy".
+- **D7 (step 8): nothing under `web/src` quotes the old sentence, so AC5b can pass.** Two new
+  comments quoted it and the new prompt test read `not.toContain("token I gave you")`, which
+  AC5b's `! grep -rn "token I gave you" web/src` would have counted. The comments now describe
+  the old sentence without quoting it, and the test matches `/I gave you/`, which still fails
+  against the old prompt (measured: with `mcpUrl.ts` from `e8f5121` in place, the test exited 1,
+  `expected 'Connect to https://northwind.glosswor…' not to match /I gave you/`; restored).
+  Step 8's sweep, `grep -rn "token I gave you\|Paste this into the agent you already use\|offer
+  to add your first records"` over `web/src web/e2e tests src`, finds nothing else that reads
+  the old paragraph or prompt; `docs/DESIGN.md` is the closeout's (item 6).
 
 ## Durable content moved out of this plan
 
