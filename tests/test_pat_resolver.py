@@ -342,7 +342,10 @@ def test_no_credential_message_hosted(tmp_path: Path) -> None:
     assert "mint-token" not in message
 
 
-def test_no_credential_message_hosted_mcp(tmp_path: Path, live_relay: LiveRelay) -> None:
+def test_no_credential_message_hosted_mcp(
+    tmp_path: Path,
+    live_relay: LiveRelay,  # noqa: F811
+) -> None:
     """The text an agent actually receives: ``/mcp`` asked with no credential on an app
     built the way a hosted tenant is. Only ``/mcp`` reaches this text (F1). The base URL is
     the test client's own origin, because it also builds the ``/mcp`` Host allowlist."""
@@ -358,9 +361,7 @@ def test_no_credential_message_hosted_mcp(tmp_path: Path, live_relay: LiveRelay)
             },
         )
     assert "result" not in answered, answered
-    assert answered["error"]["message"] == HOSTED_NO_CREDENTIAL.format(
-        base_url="http://testserver"
-    )
+    assert answered["error"]["message"] == HOSTED_NO_CREDENTIAL.format(base_url="http://testserver")
 
 
 def test_no_credential_message_self_hosted(tmp_path: Path) -> None:
