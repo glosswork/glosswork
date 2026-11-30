@@ -68,10 +68,16 @@ answered `200 text/html`, the web app's page, not metadata.
 **P7. The no-credential message names the CLI, on every deployment.** Read at
 `src/glosswork/auth.py:132-136` (`_NO_CREDENTIAL_MESSAGE`), raised at line 168 for every request
 with no `Authorization` header. **Measured** on the proof workspace on 2026-11-30: `POST /mcp`
-`initialize` with no credential answered JSON-RPC `-32600` with exactly that text. The same
-resolver serves REST bearer requests too: `tests/test_operator_backup.py:297` asserts the phrase
-on a REST route. Two tests pin the phrase "carried no credential" and nothing more
-(`tests/test_mcp_scope.py:173` and `:179`, `tests/test_operator_backup.py:297`).
+`initialize` with no credential answered JSON-RPC `-32600` with exactly that text. **Only `/mcp`
+ever answers this text** (F1). The REST edge calls the resolver only when an `Authorization`
+header is present (`src/glosswork/middleware.py:325-326`); a REST request with no header and no
+session cookie gets the middleware's own text, "This request carried no credential. Sign in, or
+send a personal access token as 'Authorization: Bearer gw_pat_...'." (`middleware.py:330-334`),
+which names no CLI. Measured with an app built with email codes on: `GET /api/v1/object-types`
+with no header, and with an empty `Authorization` header, both answered 401 with the middleware
+text; `POST /mcp` `initialize` answered the resolver text. Three assertions pin the phrase
+"carried no credential" and nothing more, all on `/mcp` (`tests/test_mcp_scope.py:173` and
+`:178`, `tests/test_operator_backup.py:297`). **No test pins the full self-hosted text** (F2).
 
 **P8. `PatTokenResolver` holds no settings today.** Constructed at `src/glosswork/app.py:346` as
 `PatTokenResolver(_services)`, and in fifteen test modules in the shape `PatTokenResolver(lambda: services)`
@@ -86,9 +92,11 @@ deployment needs the message, or the settings, passed in at `create_app`.
 `GW_RELAY_TOKEN` are both set. The control plane sets both on every tenant: read at
 `code/glosswork-control-plane`, `src/glosswork_control/services/tenants.py:271-272`, inside the
 tenant environment that `compose_spec` builds (`grep -rn '"GW_RELAY_URL"\|"GW_RELAY_TOKEN"'
-src/glosswork_control`). A self-hosted operator who wires a relay
-is the one case that reads as hosted; for them the hosted message is also true, since they too
-can mint in the web app.
+src/glosswork_control`). The reverse case cannot occur: `compose_spec` refuses to build a tenant
+without a relay address (`tenants.py:249` at `99e22ff`, `raise ValueError("no relay address is
+configured")`), so no hosted tenant runs with email codes off (F10). A self-hosted operator who
+wires a relay is the one case that reads as hosted; for them the hosted message is also true,
+since they too can mint in the web app.
 
 **P10. A signed-in hosted customer can mint an `admin` token from the web app with their
 session, through the route the Setup form already uses.** The hosted bootstrap creates the
@@ -146,7 +154,10 @@ proposed by this plan.** **Not established:** why the maintainer's first request
 verifier saw one `525` (Cloudflare could not complete TLS with the origin) on its first request
 to the same workspace on 2026-11-30, then 200s. A suspended or cold machine that has not begun
 terminating TLS when the edge's first handshake arrives fits both observations; it is one sample
-and was not measured. Whether to chase it is the dispatcher's call on the control-plane side.
+and was not measured. One fact weighs against a cold machine being the whole story (F9): the page
+the maintainer saw had already loaded its HTML document and its script bundle from the same
+origin before `auth/modes` failed, so unless the edge served those two from a cache (not
+checked), the origin answered them just before the one that failed. Whether to chase it is the dispatcher's call on the control-plane side.
 The page's error state and retry (this change) is what a customer sees in either case.
 
 ## Choices for the maintainer
@@ -188,6 +199,10 @@ starting:
   > gw_pat_...'. Make one in this workspace's web app: sign in at {base URL}, open Setup, and
   > mint one under Personal access tokens.
 
+  The agent reading this text cannot click a menu; it relays the text to a person. "{base URL}"
+  is `GW_BASE_URL` with any trailing slash removed. The text does not contain the path
+  `/workspace/setup`; whichever text is approved, the test reads that text as written (F3).
+
   Why recommended: the steps name each thing the person must do in the order they do it, which
   is exactly what the current paragraph skips; the prompt stops claiming a token was "given" in
   the chat, which matters because the token belongs in the connector's header, never in the
@@ -225,55 +240,103 @@ it in Setup." with a link to `/workspace/setup`, and the form is offered again o
   dialog and the scope rule rather than copying them. A click mints a token each time; each is
   listed and revocable in Setup, and nothing mints without a click.
 
+  **What B1 does and does not change about the security boundary (F5).** It lets nobody mint a
+  token they cannot mint today: the scope ceilings are enforced on the server
+  (`AccessTokenService._check_ceilings`, `src/glosswork/services/tokens.py:424-440`), and the
+  13 mint and ceiling tests in `tests/test_identity_and_tokens.py`, `tests/test_creator_role.py`
+  and `tests/test_auth_routes.py` pass (`-k "mint or ceiling or member_session or
+  tokened_write"`, exit 0). What it changes is the **default**. Setup's form starts at the
+  *lowest* scope, `read` (`AccessTokensPanel.tsx:54` and `:195`), with no expiry; B1 starts and
+  stays at the *highest*, `admin`, with no expiry. For a workspace owner an `admin` token can do
+  everything the owner can over REST and MCP, including minting tokens for other people
+  (`tokens.py:175`), until it is revoked. So under B1 every first-run token is an owner-level
+  credential that never expires, made with one click.
+
 **B2: one click away.** Step 1 is a link, "Make an access token", to `/workspace/setup`, where
 the existing form is unchanged. Cost: no new minting UI, but the person leaves the screen that
 holds the address and the prompt, faces four fields including a scope they cannot judge, and
 must find their way back to `/`. Clause 3's test then follows the link and fills the Setup form.
+A second cost (F5): Setup's form defaults to `read`, so a person who accepts its defaults gets a
+token that connects but cannot build a type, and nothing on either screen tells them to pick
+`admin`. B2 as written would need step 1's text, or Setup's default, to say so; either is a
+change to approve with this choice.
+
+**Under both options:** the prompt's job, building a type, needs `admin` scope
+(`create_object_type` is `@catalog.tool("admin")`, `src/glosswork/mcp_server/tools_admin.py:81`).
+A `read` token connects and answers `describe_capabilities` (`tools_read.py:487`, `read`) and is
+then refused at the first type it tries to create (F5, F6). An expiry is a separate knob from
+where the token is made: either option could mint with one, and this plan proposes none, since a
+default lifetime for a customer's credential is the maintainer's call.
 
 ## What changes
 
 1. **Sign-in page error state** (`web/src/auth/LoginPage.tsx`). When the `auth-modes` query is in
    error, the card shows the wordmark, the Choice A message as a `role="alert"`, and a Retry
-   button that calls the query's `refetch`; the button reads "Trying…" and is disabled while the
-   refetch runs. While in error the query also refetches on its own every 5 seconds
-   (`refetchInterval` set only while `isError`), so the form appears without a click once the
-   workspace answers. Neither path reloads the page. The loading state is unchanged: no form
-   while loading, so a code workspace never flashes a password form.
-2. **A bounded `auth/modes` request** (`web/src/api/auth.ts`). `getAuthModes` aborts after a
-   named constant, `AUTH_MODES_TIMEOUT_MS = 8000`, through an `AbortSignal` combined with the
-   query's own signal, so "never answers" becomes the error state of item 1. Only this request
-   gets a timeout; `apiFetch` gains an optional `signal` pass-through if it lacks one, and
-   nothing else changes in `web/src/api/client.ts`.
+   button that calls the query's `refetch`. The button reads "Trying…" and is disabled **only
+   while a refetch the person started runs**; an automatic refetch does not change it (F7:
+   measured with an 8-second hang and a 5-second interval, a fetch is in flight 67 percent of
+   the time, so a button tied to `isFetching` would be disabled two thirds of the time). While
+   in error the query also refetches on its own every 5 seconds (`refetchInterval` as a
+   function of the query), **only while the error is one waiting can fix** (no response, the
+   timeout, or a status of 500 or above) **and fewer than 24 automatic attempts have run**
+   (`query.state.errorUpdateCount`), then stops and leaves the button (F7). This never stacks
+   requests: TanStack Query runs at most one fetch per query, so one open tab sends at most 12
+   requests a minute, and none while the tab is hidden (`refetchIntervalInBackground` stays
+   `false`). The rules live in a hook or utility, not the render body. Neither path reloads the
+   page. The loading state is unchanged: no form while loading, so a code workspace never
+   flashes a password form.
+2. **A bounded `auth/modes` request** (`web/src/api/auth.ts`). `getAuthModes` takes the query's
+   `signal` and aborts after a named constant, `AUTH_MODES_TIMEOUT_MS = 8000`, so "never
+   answers" becomes the error state of item 1. The timeout is an `AbortController` and a
+   `setTimeout`, cleared when the request settles, with the query's signal forwarded to it by an
+   `abort` listener. Not `AbortSignal.timeout` or `AbortSignal.any` (F8): measured under Vitest
+   fake timers, `AbortSignal.timeout(8000)` was still not aborted after advancing 9 seconds,
+   while a `setTimeout` and an `AbortController` were, so test (c) could not be written against
+   the first; and `AbortSignal.any` is missing from Safari before 17.4. `apiFetch` already
+   forwards `signal`, because it spreads its options into `fetch` (`web/src/api/client.ts`), so
+   that file does not change. `PasswordPanel` and `PeoplePage` call the same `getAuthModes`
+   under the same key and get the timeout too, which is harmless.
 3. **First-run screen** (`web/src/routes/FirstRun.tsx`, `web/src/routes/mcpUrl.ts`). The Choice A
    copy, the address shown on its own with a Copy button, the link to the kit (P12), and step 1
    per Choice B. Under B1: `MintedTokenDialog` and `mintableScopes` move out of
    `AccessTokensPanel.tsx` into `web/src/setup/` modules both screens import (a move, not a
-   rewrite; Setup's behaviour is unchanged), and a hook, `useMintFirstToken`, holds the mutation
-   and the scope choice, so no logic sits in the render body (`AGENTS.md`, non-negotiable 3). The
-   mutation invalidates `accessTokensQueryKey`, as Setup's does.
+   rewrite), and a hook, `useMintFirstToken`, holds the mutation and the scope choice, so no
+   logic sits in the render body (`AGENTS.md`, non-negotiable 3). The mutation invalidates
+   `accessTokensQueryKey`, as Setup's does. **Both mint mutations, Setup's and first run's, set
+   `gcTime: 0` and call `reset()` when the dialog is dismissed** (F4: measured on this branch's
+   base, Setup's mutation cache still held the plaintext after Done, and still after the page
+   unmounted). "Token made" after Done is its own boolean, never read from the mutation's
+   data. The comment in `mcpUrl.ts` that calls `describe_capabilities` `admin`-scoped is
+   corrected when this item rewrites it: the tool is `read` (`tools_read.py:487`); it is
+   `create_object_type` that needs `admin` (F11).
 4. **The no-credential message** (`src/glosswork/auth.py`). A pure function,
    `no_credential_message(settings: Settings) -> str`, returns the hosted text of Choice A when
-   `settings.email_codes_enabled`, naming `{base_url}/workspace/setup` when `GW_BASE_URL` is set
-   and "this workspace's web app" when it is not; otherwise the current text, byte for byte.
-   `PatTokenResolver.__init__` takes an optional `no_credential_message: str`, defaulting to the
-   current text, and `create_app` passes `no_credential_message(settings)` at
-   `src/glosswork/app.py:346`. Both texts keep the phrase "carried no credential", which three
-   existing assertions read (P7). The same resolver answers REST bearer requests, so a hosted
-   REST call with no credential gets the hosted text too; that is intended.
+   `settings.email_codes_enabled`, naming `GW_BASE_URL` (trailing slash removed) when it is set
+   and "this workspace's web app" when it is not, in the words Choice A approves; otherwise
+   `_NO_CREDENTIAL_MESSAGE`, the one existing constant, unchanged. `PatTokenResolver.__init__`
+   takes an optional `no_credential_message: str` defaulting to that same constant (one copy of
+   the text, not two), and `create_app` passes `no_credential_message(settings)` at
+   `src/glosswork/app.py:346`; a resolver passed in through `token_resolver` is used as given.
+   Both texts keep the phrase "carried no credential", which three existing assertions read
+   (P7). **Only `/mcp` reaches this text** (F1): a REST request with no credential is answered
+   by the middleware's own text, which names no CLI and does not change.
 5. **Specifications, at closeout.** `docs/DESIGN.md` 8.5 gains the steps, the token step and the
    link; 7.10's prompt copy follows. `docs/MCP_TOOLS.md`'s "Personal access tokens" paragraph
-   says how the message differs on a deployment with email codes on. `PRD.md` FR-I1 gains one
-   sentence: the sign-in page says when the workspace could not be reached and retries.
+   says how the message differs on a deployment with email codes on, and
+   `docs/AGENT_ONBOARDING.md` section 1's "An administrator mints the token" sentence names the
+   web app beside the CLI (F11). `PRD.md` FR-I1 gains one sentence: the sign-in page says when
+   the workspace could not be reached and retries.
 
 ## What does not change
 
 - The sign-in forms themselves, the email-code flow, OIDC, and the session and CSRF rules.
 - The access-token API, its ceilings, its storage and its audit. No backend route is added or
-  changed. The Setup page's form and table behave as before.
+  changed. The Setup page's form and table behave as before, with one exception: its mint
+  mutation no longer keeps the plaintext in the query client's memory after Done (item 3, F4).
 - The first-run screen's conditions: who sees it (`IndexRoute`, non-members only), the question,
   its size and colour, the server-composed address (`resolveMcpUrl`), and the schema-editor link.
 - The self-hosted no-credential text, byte for byte, and every other refusal message in
-  `auth.py`.
+  `auth.py` and `middleware.py`.
 - The query client's global `retry: false`. Only the `auth-modes` query gets a refetch, and only
   while in error.
 - The control plane. P14 is a reading of it; nothing there is changed by this change.
@@ -281,9 +344,12 @@ must find their way back to `/`. Clause 3's test then follows the link and fills
 
 ## Constraints
 
-- **The token's plaintext is shown once and kept nowhere** (FR-I4). The shared dialog keeps its
-  current contract: nothing holds the plaintext after Done, and the first-run screen never puts
-  it into the prompt, the page's text outside the dialog, the URL, storage or a log.
+- **The token's plaintext is shown once and kept nowhere** (FR-I4). Nothing holds the plaintext
+  after Done: not component state, and not the query client's mutation cache, which held it on
+  this branch's base (F4). The first-run screen never puts it into the prompt, the page's text
+  outside the dialog, the URL, storage or a log. If the screen unmounts with the dialog open
+  (`IndexRoute` redirects as soon as a refetch finds a type), the plaintext goes with it and the
+  token stays listed and revocable in Setup (F11).
 - **Same ceilings on both screens.** The scope offered on first run comes from the same
   `mintableScopes` function as Setup's, and the server's `_check_ceilings` is unchanged.
 - **No business logic in a render body** (non-negotiable 3): the mint and the error-retry rules
@@ -303,21 +369,35 @@ must find their way back to `/`. Clause 3's test then follows the link and fills
      clicked: the code form appears, with `auth/modes` requested twice and no navigation; (c)
      with fake timers, a handler that never resolves: after `AUTH_MODES_TIMEOUT_MS` the alert is
      shown; (d) with the error showing and the handler now answering, advancing 5 s shows the
-     form with no click.
+     form with no click; (e) `auth/modes` answers 404: the alert and Retry show, and advancing
+     10 s sends no further request (F7); (f) with the handler hanging and the error showing,
+     an automatic refetch in flight leaves Retry enabled (F7); (g) after 24 failed automatic
+     attempts, advancing a further 10 s sends no request (F7).
+   - `web/src/setup/SetupPage.test.tsx`: after Done, no mutation in the query client's mutation
+     cache carries the plaintext (F4). The render helper does not return its client today, so
+     the test builds its own `createQueryClient()` and provider, as the probe did. Under B1 the
+     same assertion on `FirstRun.test.tsx`.
    - `web/src/routes/FirstRun.test.tsx` and `mcpUrl.test.ts`: the prompt does not contain "token
      I gave you"; the kit link is present with its exact URL; the address has its own Copy; under
      B1 the Make token form posts `{name, scope: "admin", agent_label}` and the dialog shows the
      plaintext and the warning sentence.
    - `web/e2e/first-run.spec.ts`: a new test signs in as the grantless creator, mints from the
      first screen (B1) or follows the link and mints on Setup (B2), reads the plaintext from
-     `minted-token-plaintext`, and calls `POST /mcp` `initialize` with it as a bearer, asserting
-     a JSON-RPC `result` and no `error`. That is "a working token".
-   - `tests/test_pat_resolver.py`: `no_credential_message`
-     with email codes on and `GW_BASE_URL` set contains `/workspace/setup` and not `mint-token`;
-     with codes off it equals the current text exactly; and an app built with codes on answers
-     `/mcp` with no credential with the hosted text.
+     `minted-token-plaintext`, calls `POST /mcp` `initialize` with it as a bearer, then
+     `tools/call` `create_object_type` with it, asserting a JSON-RPC `result` and no `error` for
+     each. That is "a working token": `initialize` alone succeeds for a `read` token, which
+     cannot do the prompt's job (F6). Under B2 the test picks `admin` in Setup's Scope field.
+   - `tests/test_pat_resolver.py`: `test_no_credential_message_hosted`: with email codes on and
+     `GW_BASE_URL` set, the text equals the approved Choice A text with the base URL filled in,
+     contains that URL, and does not contain `mint-token`; `test_no_credential_message_hosted_mcp`:
+     an app built with codes on answers `/mcp` `initialize` with no credential with that text;
+     and `test_no_credential_message_self_hosted`, **a fence, not counted as coverage** (F2):
+     with codes off the text equals a **string literal** copied from `src/glosswork/auth.py` at
+     `e8f5121`, never the constant itself, which would compare the text with itself.
 3. Extract `MintedTokenDialog` and `mintableScopes` (B1 only); run
-   `npm --prefix web run test -- src/setup` and record it green before any other change.
+   `npm --prefix web run test -- src/setup` and record it green before any other change. Then,
+   under either option, Setup's mint mutation gets `gcTime: 0` and `reset()` on Done (F4), and
+   the mutation-cache assertion turns green.
 4. `getAuthModes` timeout and the `LoginPage` error state; run the LoginPage tests.
 5. First-run screen and prompt; run the FirstRun and mcpUrl tests.
 6. `no_credential_message` and its wiring; run the resolver tests and `tests/test_mcp_scope.py`
@@ -332,14 +412,17 @@ must find their way back to `/`. Clause 3's test then follows the link and fills
 Each is one command, run from the repository root, its exit code read directly.
 
 - **AC1** (clause 1): `npm --prefix web run test -- src/auth/LoginPage.test.tsx` exits 0, and its
-  output names tests (a) and (c) from checklist step 2.
-- **AC2** (clause 2): the same run names tests (b) and (d).
+  output names tests (a), (c) and (e) from checklist step 2.
+- **AC2** (clause 2): the same run names tests (b), (d), (f) and (g).
 - **AC3** (clause 3, the screen): `npm --prefix web run test -- src/routes/FirstRun.test.tsx
-  src/routes/mcpUrl.test.ts` exits 0.
+  src/routes/mcpUrl.test.ts src/setup/SetupPage.test.tsx` exits 0, including the mutation-cache
+  assertion of checklist step 2 (F4).
 - **AC4** (clause 3, end to end): `npm --prefix web run e2e -- --project=e2e first-run.spec.ts`
-  exits 0, including the test that mints from the first screen and calls `/mcp` with the token.
+  exits 0, including the test that mints from the first screen (or Setup, under B2) and calls
+  `/mcp` `initialize` and `create_object_type` with the token (F6).
 - **AC5** (clause 4): `uv run pytest -q tests -k no_credential_message` exits 0 and collects at
-  least the three tests of checklist step 2.
+  least the two hosted tests of checklist step 2. The self-hosted test runs in the same command
+  and is a fence, not counted (F2).
 - **AC5b** (clause 3, the old text is gone): `test -d web/src && ! grep -rn "token I gave you"
   web/src` exits 0.
 - **AC6**: `uv run pytest -q` exits 0.
@@ -360,7 +443,101 @@ alter, and first run has no baseline. Actual: not yet run.
 
 ## Adversarial pass
 
-Not yet run. A different agent runs it once and records F1..Fn here.
+Run once, 2026-11-30, by a different agent from the planner, against `4e84e19`. Every finding
+that depends on behaviour was reproduced on this branch's base with throwaway tests and scripts
+(written, run, deleted; `git status --short` empty afterwards). P1 was reproduced independently:
+`auth/modes` answering 525 left `{"calls":1,"forms":0,"buttons":0,"alerts":0,"text":"Glosswork"}`.
+
+- **F1. P7 was wrong that REST answers the resolver's text.** The middleware calls the resolver
+  only when an `Authorization` header is present (`middleware.py:325-326`), and an absent or
+  empty header becomes `None` first, so REST answers its own text (`middleware.py:330-334`),
+  which names no CLI. Measured with an app built with email codes on: REST with no header and
+  with an empty header, 401 with the middleware text; `/mcp` `initialize`, the resolver text.
+  `tests/test_operator_backup.py:297` is an `/mcp` assertion, not a REST one. **Disposition:**
+  P7 and "What changes" item 4 corrected; the hosted text is tested on `/mcp` only. Clause 4 is
+  about `/mcp`, so the change's scope does not move.
+- **F2. Nothing pins the self-hosted text byte for byte, and the planned test would not have
+  either.** The three existing assertions read only "carried no credential". A test that
+  compares `no_credential_message(codes off)` with `_NO_CREDENTIAL_MESSAGE` compares the constant
+  with itself and passes whatever the text says. **Disposition:** the self-hosted test compares
+  with a string literal copied from `e8f5121`, is labelled a fence (it guards behaviour the change
+  leaves alone, so it cannot fail on the unfixed tree), and is not counted in AC5. The resolver's
+  default and the function's self-hosted branch both use the one constant.
+- **F3. The hosted text and its test disagreed.** Choice A's draft says "sign in at {base URL},
+  open Setup", while item 4 and the planned test required the path `/workspace/setup`, so the
+  approved copy would have failed its own test. **Disposition:** the test asserts the approved
+  text as written, the base URL in it and `mint-token` absent; the base URL is used with any
+  trailing slash removed. Which words, and whether to name the path, stay in Choice A.
+- **F4. A show-once token is kept in memory after Done, today, in Setup.** Measured on this
+  branch's base: after minting in Setup and clicking Done, the query client's mutation cache
+  still held a mutation whose data carried the plaintext; after unmounting the page it still
+  did (TanStack Query keeps a finished mutation for its `gcTime`, 5 minutes by default). The
+  plan's constraint "nothing holds the plaintext after Done" was false of the dialog it planned
+  to share, and B1 would have added a second copy. It is memory in the same tab, not storage, a
+  URL or a log; history, logs and re-renders were checked and carry nothing (the plaintext is
+  never in a URL, and `web/src/api`, `setup`, `routes` and `auth` hold no `console.` call outside
+  tests). See F12 for the response's caching header. **Disposition:** both mint mutations set `gcTime: 0` and call
+  `reset()` on Done, "Token made" is its own boolean, and a test asserts the cache holds no
+  plaintext after Done. This touches Setup under either option, recorded in "What does not
+  change".
+- **F5. B1 moves the default, not the boundary.** B1 lets nobody mint what they cannot mint
+  today: the ceilings are server-side and their 13 tests pass. But Setup defaults to `read`
+  and B1 to `admin` with no expiry, an owner-level credential from one click; and B2 as written
+  sends the person to a form whose default cannot build a type. **Disposition:** both costs are
+  written into Choice B, plus the note that an expiry is a separate knob. Neither option is
+  picked here.
+- **F6. "A working token" was proven by a call any token passes.** `initialize` succeeds for a
+  `read` token, and the prompt's job needs `admin` (`create_object_type`). **Disposition:** the
+  e2e test also calls `create_object_type` with the minted token (AC4).
+- **F7. The auto-retry does not hammer, but it never stops, retries what waiting cannot fix,
+  and would disable Retry most of the time.** Measured with a hanging request, the 8-second
+  timeout and a 5-second interval: 5 requests in 60 seconds, a fetch in flight 67 percent of
+  the time. TanStack Query never runs two fetches of one query at once, so a tab sends at most
+  12 requests a minute on fast failures and none while hidden; a waking workspace is the point
+  of those requests. But the plan's rule polled forever, also on a 4xx that "may still be
+  starting up" does not describe, and tied the button to every fetch. **Disposition:** automatic
+  refetch only on no response, timeout or 5xx, and at most 24 times; Retry is disabled only for
+  a refetch the person started; tests (e), (f) and (g).
+- **F8. The timeout as specified could not be tested as planned.** Under Vitest fake timers,
+  `AbortSignal.timeout(8000)` was not aborted after advancing 9 seconds; an `AbortController`
+  with `setTimeout` was. `AbortSignal.any` is missing from Safari before 17.4. And `apiFetch`
+  already forwards `signal`. **Disposition:** item 2 specifies the controller and listener, and
+  notes that the shared `getAuthModes` gives `PasswordPanel` and `PeoplePage` the timeout too.
+- **F9. The 8-second figure and the cold-start reading are not measured on hosted.** The only
+  measured start is local, 2.1 seconds to `/readyz` (`docs/PERFORMANCE.md`, "Cold start");
+  `docs/PERFORMANCE.md` itself says a hosted start costs more and is not measured. A timeout too
+  short costs one extra cycle: the aborted request has still woken the workspace and the next
+  automatic attempt finds it up. Separately, the page had loaded its document and bundle from
+  the same origin before `auth/modes` failed, which a cold machine alone does not explain well.
+  **Disposition:** accepted; the constant stays named and at 8 seconds, and P14 records the
+  caveat. The fix does not depend on the cause.
+- **F10. P9 holds, and the gap it named is narrower than written.** Hosted tenants cannot run
+  with email codes off: `compose_spec` refuses a tenant with no relay address (`tenants.py:249`
+  at `99e22ff`). **Disposition:** P9 strengthened; no change to the design.
+- **F11. Three smaller things.** (a) `IndexRoute` replaces first run with a redirect as soon as
+  an object-types refetch finds a type, so under B1 a "Make another" dialog open while an agent
+  builds can vanish before the token is copied; the token stays listed and revocable.
+  **Accepted**, recorded in Constraints. (b) `mcpUrl.ts:42` calls `describe_capabilities`
+  `admin`-scoped; it is `read`. **Corrected** in item 3. (c) `docs/AGENT_ONBOARDING.md` section 1
+  says an administrator mints a token over the API or the CLI and does not name the web app.
+  **Added** to item 5.
+- **F12. The mint response carries no `Cache-Control: no-store`.** Measured: `POST
+  /api/v1/access-tokens` answered 201 with the plaintext and no `Cache-Control` header, while the
+  bootstrap, usage and operator-backup routes set `no-store` (`routes/bootstrap.py:100`).
+  `docs/DEPLOYMENT.md`'s "do not log it" sentence is about the bootstrap claim, not this route.
+  The practical risk is low: browsers and shared caches do not store a `POST` answer that
+  carries no freshness information. It is true of Setup today and B1 does not change it.
+  **Disposition:** not folded in, because this change adds or changes no backend route. Reported
+  on the task, for the maintainer to add to this change at approval or to leave.
+
+**Checked and not a finding.** The self-hosted text stays byte for byte under the design as
+amended (F2 is how that is now proven). B1 adds no backend route and cannot mint above the
+caller's ceilings. Choice A's prompt and B1's dialog keep the token out of the conversation.
+
+**Does any of this change the design?** No new mechanism or component, and nothing new on the
+full-lane list: F4 tightens an existing constraint, F7 and F8 refine item 1 and item 2, and the
+rest correct premises and tests. Under `docs/changes/README.md` and the engineer brief's rule of
+one pass per plan, no second pass is due.
 
 ## Deviations from the approved plan
 
