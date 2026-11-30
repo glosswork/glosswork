@@ -598,6 +598,11 @@ one pass per plan, no second pass is due.
   disabled assertion was seen to fail with `disabled={false}` put in place of
   `disabled={retrying}` (`toBeDisabled` failed), then restored. It uses `fireEvent` rather than
   `userEvent`, whose own delays wait on the faked clock and timed the test out.
+- **D4 (step 5): two existing FirstRun tests now read the address from `first-run-address`.**
+  "prints the deployment's own MCP URL" and "falls back to the browser's origin" used
+  `findByText(url)`, which found two elements once step 2 showed the address on its own beside
+  the prompt. Each now asserts the URL in the address line and in the prompt. Their subject is
+  unchanged; this is the retirement step 8 names, done when it went red.
 
 ## Durable content moved out of this plan
 

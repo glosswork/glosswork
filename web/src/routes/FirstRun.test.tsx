@@ -93,7 +93,12 @@ describe("FirstRun", () => {
   it("prints the deployment's own MCP URL, from the server rather than the browser", async () => {
     renderWithProviders(<FirstRun />);
 
-    expect(await screen.findByText("https://northwind.glosswork.app/mcp")).toBeInTheDocument();
+    // Twice since change 57: on its own in step 2, and inside the prompt in step 3.
+    const address = await screen.findByTestId("first-run-address");
+    await vi.waitFor(() => expect(address).toHaveTextContent("https://northwind.glosswork.app/mcp"));
+    expect(screen.getByTestId("prompt-block-text")).toHaveTextContent(
+      "https://northwind.glosswork.app/mcp",
+    );
   });
 
   it("falls back to the browser's origin when the deployment declared no base URL", async () => {
@@ -104,7 +109,11 @@ describe("FirstRun", () => {
     );
     renderWithProviders(<FirstRun />);
 
-    expect(await screen.findByText(`${window.location.origin}/mcp`)).toBeInTheDocument();
+    const address = await screen.findByTestId("first-run-address");
+    await vi.waitFor(() => expect(address).toHaveTextContent(`${window.location.origin}/mcp`));
+    expect(screen.getByTestId("prompt-block-text")).toHaveTextContent(
+      `${window.location.origin}/mcp`,
+    );
   });
 
   it("offers the schema editor for building by hand, and no template gallery", async () => {
@@ -149,7 +158,9 @@ describe("FirstRun", () => {
     renderWithProviders(<FirstRun />);
 
     const address = await screen.findByTestId("first-run-address");
-    expect(address).toHaveTextContent(/^https:\/\/northwind\.glosswork\.app\/mcp$/);
+    await vi.waitFor(() =>
+      expect(address).toHaveTextContent(/^https:\/\/northwind\.glosswork\.app\/mcp$/),
+    );
     await user.click(screen.getByRole("button", { name: "Copy address" }));
     expect(writeText).toHaveBeenCalledWith("https://northwind.glosswork.app/mcp");
   });
