@@ -29,11 +29,10 @@ import {
   type AccessTokenDoc,
   type MintedAccessTokenDoc,
 } from "../api/accessTokens";
-import { roleScope, type PrincipalRole, type Scope } from "../api/principals";
+import type { Scope } from "../api/principals";
 import { Alert } from "../ui/Alert";
 import { Button } from "../ui/Button";
 import { Card, cardHeadingClass } from "../ui/Card";
-import { Dialog } from "../ui/Dialog";
 import { EmptyState } from "../ui/EmptyState";
 import { Select } from "../ui/Select";
 import { Spinner } from "../ui/Spinner";
@@ -49,74 +48,8 @@ import {
   timeCellClass,
 } from "../ui/tableClasses";
 import { accessTokensQueryKey } from "./accessTokensQueryKey";
-
-const SCOPE_ORDER: Record<Scope, number> = { read: 0, write: 1, admin: 2 };
-const ALL_SCOPES: Scope[] = ["read", "write", "admin"];
-
-/**
- * The scopes this caller may mint for themselves: capped by role and by their own credential's
- * scope (nobody mints above what they hold), the two ceilings `_check_ceilings` enforces.
- *
- * The role half reads `roleScope` rather than branching on a role string. It used to be
- * `role === "admin" ? "admin" : "write"`, which was correct for two roles and wrong for three:
- * `role_scope` maps `creator -> admin`, so a creator may mint an `admin` PAT, and needs one to
- * reach the schema routes at all. Branching on the string meant the one role that arrived with
- * per-object-type access could not obtain from this panel the one credential it exists to use.
- */
-function mintableScopes(role: PrincipalRole, callerScope: Scope): Scope[] {
-  const roleCeiling = roleScope(role);
-  const ceiling = SCOPE_ORDER[roleCeiling] <= SCOPE_ORDER[callerScope] ? roleCeiling : callerScope;
-  return ALL_SCOPES.filter((scope) => SCOPE_ORDER[scope] <= SCOPE_ORDER[ceiling]);
-}
-
-/** Shows the plaintext exactly once. Nothing keeps a copy after `onDismiss` runs -- there is no
- * subsequent read that could re-fetch it, by construction of the API. */
-function MintedTokenDialog({
-  token,
-  onDismiss,
-}: {
-  token: MintedAccessTokenDoc;
-  onDismiss: () => void;
-}) {
-  const [copyError, setCopyError] = useState(false);
-
-  async function handleCopy() {
-    try {
-      await navigator.clipboard.writeText(token.token);
-      setCopyError(false);
-    } catch {
-      setCopyError(true);
-    }
-  }
-
-  return (
-    <Dialog label="New access token" data-testid="minted-token-dialog" onCancel={onDismiss}>
-      <h2 className="mb-1 text-lg font-semibold text-ink">New access token</h2>
-      <p className="mb-3 max-w-md text-sm text-ink-2">
-        You will not see this token again. Copy it now and store it somewhere safe.
-      </p>
-      <code
-        data-testid="minted-token-plaintext"
-        className="block max-w-md break-all rounded-ctl border border-line-2 bg-ground px-2.5 py-1.5 font-mono text-xs text-ink"
-      >
-        {token.token}
-      </code>
-      <div className="mt-3 flex items-center gap-2">
-        <Button type="button" variant="secondary" onClick={() => void handleCopy()}>
-          Copy to clipboard
-        </Button>
-        <Button type="button" variant="primary" onClick={onDismiss}>
-          Done
-        </Button>
-      </div>
-      {copyError && (
-        <p role="alert" className="mt-2 text-xs text-bad">
-          Could not copy automatically; copy it manually.
-        </p>
-      )}
-    </Dialog>
-  );
-}
+import { MintedTokenDialog } from "./MintedTokenDialog";
+import { mintableScopes } from "./mintableScopes";
 
 function AccessTokenRow({ token, onRevoke }: { token: AccessTokenDoc; onRevoke: () => void }) {
   const [confirmingRevoke, setConfirmingRevoke] = useState(false);
@@ -198,6 +131,10 @@ export function AccessTokensPanel() {
   const [mintedToken, setMintedToken] = useState<MintedAccessTokenDoc | null>(null);
 
   const mint = useMutation({
+    // `gcTime: 0` and `reset()` on Done: the mutation holds the response, plaintext included,
+    // and without both it kept it in the query client for five minutes after the dialog closed
+    // (change 57, F4).
+    gcTime: 0,
     mutationFn: () =>
       mintAccessToken({
         name,
@@ -340,7 +277,13 @@ export function AccessTokensPanel() {
       </div>
 
       {mintedToken && (
-        <MintedTokenDialog token={mintedToken} onDismiss={() => setMintedToken(null)} />
+        <MintedTokenDialog
+          token={mintedToken}
+          onDismiss={() => {
+            setMintedToken(null);
+            mint.reset();
+          }}
+        />
       )}
     </Card>
   );
