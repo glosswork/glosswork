@@ -3,6 +3,16 @@
 One section per released version, newest first. `CONTRIBUTING.md`, "Releases", says how a
 version is numbered and when this file is written.
 
+## 0.3.1
+
+**Upgrading.** Pull the new image and start it on the same volume. Nothing to do: no setting, REST
+route or MCP tool that 0.3.0 had is renamed or removed, and nothing is migrated.
+
+- 57: the sign-in page says when the workspace cannot be reached, and tries again. The first screen
+  names three steps and makes a token in place. A hosted workspace's refusal of an MCP request with
+  no credential points at the web app, where a token is made, instead of at a command-line tool.
+  The response that returns a new token is no longer stored by browsers or proxies.
+
 ## 0.3.0
 
 **Upgrading.** Pull the new image and start it on the same volume. No setting, REST route or MCP
