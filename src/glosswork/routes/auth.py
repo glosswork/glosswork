@@ -21,10 +21,17 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from glosswork.actor import ActorContext, anonymous_actor
-from glosswork.api_deps import get_actor, get_request_id, get_services, get_settings, source_ip
+from glosswork.api_deps import (
+    StrictBody,
+    get_actor,
+    get_request_id,
+    get_services,
+    get_settings,
+    source_ip,
+)
 from glosswork.config import Settings
 from glosswork.cookies import (
     CSRF_COOKIE_NAME,
@@ -50,16 +57,16 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 RequestIdDep = Annotated[str, Depends(get_request_id)]
 
 
-class LoginBody(BaseModel):
+class LoginBody(StrictBody):
     email: str
     password: str
 
 
-class CodeRequestBody(BaseModel):
+class CodeRequestBody(StrictBody):
     email: str = Field(max_length=MAX_ADDRESS_LENGTH)
 
 
-class CodeVerifyBody(BaseModel):
+class CodeVerifyBody(StrictBody):
     email: str = Field(max_length=MAX_ADDRESS_LENGTH)
     # Unbounded here on purpose: a code that is not six digits is the same failure as a
     # wrong one, decided in the service before anything is looked up, and the edge's body

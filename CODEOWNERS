@@ -9,7 +9,9 @@
 * @crscheid
 
 # Specifications and decisions. A change here is a change to the contract, not to an
-# implementation, and needs the maintainer even when the code diff looks small.
+# implementation, so it is routed to the maintainer even when the code diff looks small.
+# The ruleset does not require that review (see the top of this file); the maintainer's
+# merge is the check.
 /PRD.md            @crscheid
 /AGENTS.md         @crscheid
 /CONTRIBUTING.md   @crscheid

@@ -28,7 +28,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 
-from glosswork.api_deps import get_request_id, get_services
+from glosswork.api_deps import StrictBody, get_request_id, get_services
 from glosswork.services import ServiceBundle
 
 router = APIRouter(prefix="/api/v1", tags=["bootstrap"])
@@ -37,7 +37,7 @@ ServicesDep = Annotated[ServiceBundle, Depends(get_services)]
 RequestIdDep = Annotated[str, Depends(get_request_id)]
 
 
-class BootstrapBody(BaseModel):
+class BootstrapBody(StrictBody):
     """``secret`` is optional *here* and required *there*.
 
     Declaring it required would let FastAPI's own body validation answer a claim that

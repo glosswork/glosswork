@@ -20,6 +20,7 @@ from http.cookies import SimpleCookie
 from typing import TYPE_CHECKING, Any
 
 import structlog
+from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -35,6 +36,7 @@ from glosswork.cookies import CSRF_HEADER_NAME, SAFE_METHODS, SESSION_COOKIE_NAM
 from glosswork.errors import (
     CsrfFailedError,
     GlossworkError,
+    InvalidHostError,
     PayloadTooLargeError,
     error_envelope,
     http_status_for,
@@ -145,9 +147,12 @@ class McpPayloadEnvelope:
     exactly one attachment point for this wrapper.
     """
 
-    def __init__(self, app: ASGIApp, max_request_bytes: int) -> None:
+    def __init__(
+        self, app: ASGIApp, max_request_bytes: int, allowed_hosts: list[str] | None = None
+    ) -> None:
         self.app = app
         self._cap = max_request_bytes
+        self._allowed_hosts = allowed_hosts or []
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -161,6 +166,19 @@ class McpPayloadEnvelope:
                 replacing = True
                 exc = PayloadTooLargeError(self._cap, "GW_MAX_REQUEST_BYTES")
                 response = JSONResponse({"error": error_envelope(exc)}, status_code=413)
+                await response(scope, receive, send)
+                return
+            if (
+                message["type"] == "http.response.start"
+                and message["status"] == 421
+                and self._allowed_hosts
+            ):
+                # The SDK's bare ``Invalid Host header``, replaced by a sentence naming
+                # the addresses this workspace accepts.
+                replacing = True
+                host = Headers(scope=scope).get("host")
+                host_exc = InvalidHostError(host, self._allowed_hosts)
+                response = JSONResponse({"error": error_envelope(host_exc)}, status_code=421)
                 await response(scope, receive, send)
                 return
             if replacing:

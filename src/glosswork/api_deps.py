@@ -8,10 +8,19 @@ bundle to route handlers so no route reaches into ``request.state`` directly.
 from __future__ import annotations
 
 from fastapi import Request
+from pydantic import BaseModel, ConfigDict
 
 from glosswork.actor import ActorContext
 from glosswork.config import Settings
 from glosswork.services import ServiceBundle
+
+
+class StrictBody(BaseModel):
+    """Base for every REST request body: a field the model does not declare is refused
+    (422, naming the field) instead of silently dropped, so a client typo such as
+    ``agent_labell`` fails loudly. Response models do not use it."""
+
+    model_config = ConfigDict(extra="forbid")
 
 
 def get_actor(request: Request) -> ActorContext:

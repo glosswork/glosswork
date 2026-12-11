@@ -78,13 +78,7 @@ Configuration is entirely by environment variable and every variable is document
 `config.py` reads a variable that file does not document, the suite fails.
 
 Two endpoints exist for orchestration (FR-P4): `/healthz` says the process is up, and
-**One database cannot be migrated forward and must be deleted instead.** A local `data/`
-directory, or any `GW_DATA_DIR` kept across runs, that applied the *pre-release* form of
-migration 6 has `schema_migrations` row 6 recorded against a `vec_embeddings` table without its
-`object_type_id` and `model_id` partition keys. Migration 6 was changed in place before it was
-released, so the runner considers such a database already migrated and will not fix it. Delete it
-and let it rebuild. This affects development trees only: no released deployment ever applied the
-earlier form, and the test, e2e and container suites create a fresh database per run.
+`/readyz` says it is ready to serve.
 
 `/readyz` returns 503 while migrations are pending. Point a readiness probe at
 `/readyz` and a liveness probe at `/healthz`. A workspace that terminates TLS itself
@@ -92,6 +86,14 @@ answers neither without the client certificate, so it takes a TCP check instead
 (section 4a). Migrations run automatically at startup and are idempotent (FR-P6), so a
 normal upgrade is: pull the new image, stop the old container, start the new one on the
 same volume.
+
+**One database cannot be migrated forward and must be deleted instead.** A local `data/`
+directory, or any `GW_DATA_DIR` kept across runs, that applied the *pre-release* form of
+migration 6 has `schema_migrations` row 6 recorded against a `vec_embeddings` table without its
+`object_type_id` and `model_id` partition keys. Migration 6 was changed in place before it was
+released, so the runner considers such a database already migrated and will not fix it. Delete it
+and let it rebuild. This affects development trees only: no released deployment ever applied the
+earlier form, and the test, e2e and container suites create a fresh database per run.
 
 ### Upgrading a database with old index names: one rebuild, once
 
@@ -340,8 +342,8 @@ learns what was kept. A label that is blank or longer than 200 characters is ref
 allowlist, so it may be sent to any address that reaches the container, including a
 private one inside your runtime's network. `mcp_url` is different: the MCP transport
 checks `Host` against `GW_BASE_URL` before reading any credential, so an agent must
-connect at the address the handoff returned. Anything else is refused `421 Invalid Host
-header`.
+connect at the address the handoff returned. Anything else is refused with `421` and an
+`invalid_host` error that lists the addresses the workspace accepts.
 
 **Four refusals**, each with the code a client should branch on:
 
@@ -623,9 +625,9 @@ preserved. An origin list left empty would refuse a request carrying the deploym
 `Origin` with 403 once the hardening is on; a request with no `Origin` header — every non-browser
 client — is accepted either way.
 
-**`GET /mcp` is refused with 405.** That verb is the SSE stream, which this stateless
-deployment never serves; an unauthenticated GET would otherwise hold a connection open
-indefinitely.
+**`GET /mcp` is refused with 405** and `Allow: POST, DELETE`. That verb is the SSE stream, which
+this stateless deployment never serves; an unauthenticated GET would otherwise hold a connection
+open indefinitely.
 A global uvicorn `limit_concurrency` is *not* set here: removing the free stream removed the
 unbounded axis, and a concurrency cap is a tuning question for your own deployment rather than a
 value this project should pick for you. It is worth setting if you front the deployment with
@@ -1103,26 +1105,45 @@ download is open. Make one call at a time.
 **Restore is an operator procedure, not an endpoint** (DD-36). A restore API would have
 to overwrite the database it is being served from, so it does not exist. The procedure:
 
+Restore into a **new** volume and keep the old container and volume until the restored one
+has proved itself. Nothing is deleted before the artifact is known to work. The commands below
+run unchanged in a POSIX shell and in Windows PowerShell: the artifact is copied in with
+`docker cp`, not a bind mount. Replace `X.Y.Z` with the version your deployment runs, and use
+that same version for the helper, so no other image is pulled and nothing floats on `latest`.
+
 ```bash
 docker stop glosswork
-docker rm glosswork
+docker rename glosswork glosswork-old
 
 # A fresh, empty volume. Restoring over a populated one leaves stale files behind.
-docker volume rm gw-data
-docker volume create gw-data
+docker volume create gw-data-restored
 
-# Unpack the artifact into the empty volume through a throwaway container.
-docker run --rm -v gw-data:/data -v "$PWD:/backup" alpine \
-  sh -c 'tar -xf /backup/glosswork-backup.tar -C /data && chown -R 1000:1000 /data'
+# Unpack the artifact into it through a helper made from the deployment's own image.
+docker create --name gw-restore-helper --user 0 --entrypoint sh \
+  -v gw-data-restored:/data ghcr.io/glosswork/glosswork:X.Y.Z \
+  -c "tar -xf /tmp/backup.tar -C /data && chown -R 1000:1000 /data"
+docker cp glosswork-backup.tar gw-restore-helper:/tmp/backup.tar
+docker start -a gw-restore-helper
+docker rm gw-restore-helper
 
-docker run -d --name glosswork -p 8000:8000 -v gw-data:/data <your env flags> glosswork
+docker run -d --name glosswork -p 8000:8000 -v gw-data-restored:/data <your env flags> ghcr.io/glosswork/glosswork:X.Y.Z
 ```
 
-Migrations run at startup, so the restored deployment comes up ready. Confirm it with
-`/readyz`, then check `GET /api/v1/admin/search-index` reports the same `indexed_chunks`
-with zero pending jobs, and make one write: a successful write is what distinguishes a
-deployment that is genuinely working from one that is merely readable, because it
-exercises key allocation and migration state.
+Migrations run at startup, so the restored deployment comes up ready. Confirm it with `/readyz`, then check
+`GET /api/v1/admin/search-index` reports the same `indexed_chunks` with zero pending jobs, and make
+one write: a successful write is what distinguishes a deployment that is genuinely working from one
+that is merely readable, because it exercises key allocation and migration state.
+
+**Only once `/readyz` answers 200 and the write succeeded**, remove the old deployment:
+
+```bash
+docker rm glosswork-old
+docker volume rm gw-data
+```
+
+If `/readyz` or the write fails, nothing is lost: `docker rm -f glosswork`, then
+`docker rename glosswork-old glosswork` and `docker start glosswork` brings the old deployment back
+on its own volume.
 
 `chown` matters. The image runs as a non-root user, and `tar` unpacking as root leaves
 files the application cannot write.

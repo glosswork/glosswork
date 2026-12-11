@@ -35,6 +35,13 @@ Scope is enforced by omission, not just by refusal: a tool outside your token's 
 appear in `tools/list` at all. A `write`-scoped agent cannot even discover that a tool like
 `propose_schema_change` exists, let alone call it.
 
+**A brand-new workspace can hand you its first token.** When an operator sets
+`GW_BOOTSTRAP_SECRET`, the first administrator claims the workspace once with
+`POST /api/v1/bootstrap`, and the response carries an `admin` token, the `mcp_url` to connect to and
+the `sign_in_url` for the person. Connect at exactly the `mcp_url` returned: the MCP endpoint refuses
+any other address with a `421` that lists the ones it accepts. After the claim the endpoint is closed,
+and further tokens are minted as above. `docs/DEPLOYMENT.md` section 3 has the operator side.
+
 **A request with no credential is refused, not downgraded.** There is no default scope and no
 implicit `admin` fallback. An MCP call with a missing, unknown, revoked, or expired token, or one
 belonging to a deactivated principal, is refused before dispatch with a JSON-RPC invalid-request

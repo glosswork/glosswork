@@ -11,10 +11,9 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 
 from glosswork.actor import ActorContext
-from glosswork.api_deps import get_actor, get_services
+from glosswork.api_deps import StrictBody, get_actor, get_services
 from glosswork.scopes import require_scope
 from glosswork.serializers import saved_view_doc
 from glosswork.services import ServiceBundle
@@ -25,7 +24,7 @@ ActorDep = Annotated[ActorContext, Depends(get_actor)]
 ServicesDep = Annotated[ServiceBundle, Depends(get_services)]
 
 
-class CreateSavedViewBody(BaseModel):
+class CreateSavedViewBody(StrictBody):
     name: str
     config: dict[str, Any]
     mode: str = "table"
@@ -33,7 +32,7 @@ class CreateSavedViewBody(BaseModel):
     is_default: bool = False
 
 
-class UpdateSavedViewBody(BaseModel):
+class UpdateSavedViewBody(StrictBody):
     name: str | None = None
     config: dict[str, Any] | None = None
     mode: str | None = None

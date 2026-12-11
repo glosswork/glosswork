@@ -147,6 +147,21 @@ def test_a_foreign_host_is_rejected(host_locked_app: Any) -> None:
     assert response.status_code == 421
 
 
+def test_a_refused_host_names_the_addresses_the_workspace_accepts(host_locked_app: Any) -> None:
+    """The refusal says which addresses work and which setting adds one, instead of the
+    SDK's bare ``Invalid Host header``."""
+    with TestClient(host_locked_app) as client:
+        response = _mcp_probe(client, "evil.example.net")
+    assert response.status_code == 421
+    error = response.json()["error"]
+    assert error["code"] == "invalid_host"
+    assert "evil.example.net" in error["message"]
+    assert "dt.example.com" in error["message"]
+    assert "dt.internal:8000" in error["message"]
+    assert "GW_MCP_ALLOWED_HOSTS" in error["message"]
+    assert "Invalid Host header" not in response.text
+
+
 def test_the_host_from_base_url_is_accepted(host_locked_app: Any) -> None:
     """Accepted by the transport check, which is all this asserts: the request then
     fails authentication, having carried no bearer token, and that refusal is proof it

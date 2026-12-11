@@ -18,7 +18,7 @@ import { useCallback, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createRecord, type RecordDoc } from "../api/records";
 import { objectTypesQueryKey } from "../hooks/useObjectTypes";
-import { parseValidationFailed } from "./apiErrors";
+import { parseValidationFailed, refusalMessage } from "./apiErrors";
 
 export interface CreateRecordFailure {
   /** The server's own message, rendered verbatim. */
@@ -64,7 +64,7 @@ export function useCreateRecord(objectTypeKey: string): UseCreateRecordResult {
         // failure — reports its own message. The 403's copy is the backend's, written to name what
         // to do about it, and is not paraphrased here (DD-42).
         setFailure({
-          message: caught instanceof Error ? caught.message : "Could not create the record.",
+          message: refusalMessage(caught, "Could not create the record."),
           fieldKey: null,
         });
         return null;

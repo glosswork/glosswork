@@ -5,6 +5,7 @@ import {
   parseForbidden,
   parseRelationBlocked,
   parseVersionConflict,
+  refusalMessage,
 } from "./apiErrors";
 
 function errorBody(code: string, details: Record<string, unknown>): string {
@@ -135,5 +136,21 @@ describe("parseForbidden", () => {
     const parsed = parseForbidden(error);
     expect(parsed?.message).toBe("This route requires the 'admin' role; you hold 'member'.");
     expect(parsed?.objectType).toBeNull();
+  });
+});
+
+describe("refusalMessage", () => {
+  it("shows the envelope's message for any code, the subscribe URL included", () => {
+    const message =
+      "This workspace is read-only. To make changes again, subscribe at https://example.test/pay.";
+    const body = JSON.stringify({
+      error: { code: "workspace_read_only", message, details: {} },
+    });
+    expect(refusalMessage(new ApiError(409, body), "fallback")).toBe(message);
+  });
+
+  it("falls back for a non-envelope body or a network failure", () => {
+    expect(refusalMessage(new ApiError(500, "not json"), "fallback")).toBe("fallback");
+    expect(refusalMessage(new Error("network down"), "fallback")).toBe("fallback");
   });
 });

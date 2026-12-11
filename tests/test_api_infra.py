@@ -428,3 +428,16 @@ def test_proposal_state(client: TestClient, widget_type: str) -> None:
     reject_response = client.post(f"/api/v1/schema-proposals/{proposal_id}/reject", json={})
     assert reject_response.status_code == 409
     assert reject_response.json()["error"]["code"] == "proposal_state"
+
+
+def test_an_undeclared_body_field_is_refused_and_named(client: TestClient) -> None:
+    """A typo in a request body (``agent_labell``) used to be dropped and answer 201 with an
+    unlabeled token. It is now a 422 naming the field, and the declared fields still work."""
+    typo = client.post(
+        "/api/v1/access-tokens",
+        json={"name": "typo", "scope": "read", "agent_labell": "x"},
+    )
+    assert typo.status_code == 422, typo.text
+    assert "agent_labell" in typo.text
+    ok = client.post("/api/v1/access-tokens", json={"name": "fine", "scope": "read"})
+    assert ok.status_code == 201, ok.text

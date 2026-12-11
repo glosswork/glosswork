@@ -16,10 +16,10 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from glosswork.actor import ActorContext
-from glosswork.api_deps import get_actor, get_services, source_ip
+from glosswork.api_deps import StrictBody, get_actor, get_services, source_ip
 from glosswork.cookies import SESSION_COOKIE_NAME
 from glosswork.envelopes import (
     access_token_doc,
@@ -43,7 +43,7 @@ ActorDep = Annotated[ActorContext, Depends(get_actor)]
 ServicesDep = Annotated[ServiceBundle, Depends(get_services)]
 
 
-class CreatePrincipalBody(BaseModel):
+class CreatePrincipalBody(StrictBody):
     type: str
     display_name: str
     email: str | None = None
@@ -52,28 +52,28 @@ class CreatePrincipalBody(BaseModel):
     password: str | None = None
 
 
-class UpdatePrincipalBody(BaseModel):
+class UpdatePrincipalBody(StrictBody):
     display_name: str | None = None
     role: str | None = None
     description: str | None = None
 
 
-class SetPasswordBody(BaseModel):
+class SetPasswordBody(StrictBody):
     password: str
 
 
-class ChangeOwnPasswordBody(BaseModel):
+class ChangeOwnPasswordBody(StrictBody):
     current_password: str
     new_password: str
 
 
-class CreateInviteBody(BaseModel):
+class CreateInviteBody(StrictBody):
     email: str = Field(max_length=MAX_ADDRESS_LENGTH)
     display_name: str
     role: str = "member"
 
 
-class MintAccessTokenBody(BaseModel):
+class MintAccessTokenBody(StrictBody):
     name: str
     scope: str
     principal_id: str | None = None
