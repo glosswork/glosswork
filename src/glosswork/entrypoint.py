@@ -8,7 +8,7 @@ from typing import Any
 
 import uvicorn
 
-from glosswork.config import ConfigError, load_settings
+from glosswork.config import LISTEN_PORT, ConfigError, load_settings
 
 
 def main() -> None:
@@ -35,7 +35,7 @@ def main() -> None:
     uvicorn.run(
         "glosswork.app:app",
         host="0.0.0.0",  # noqa: S104
-        port=8000,
+        port=LISTEN_PORT,
         # One process per database, by design: startup reclaims every `running`
         # embedding job (DD-35), and the login limiter and usage counter live in
         # memory. Left unset, uvicorn reads WEB_CONCURRENCY and would start a second

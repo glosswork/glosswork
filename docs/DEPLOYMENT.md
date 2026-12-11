@@ -86,7 +86,13 @@ released, so the runner considers such a database already migrated and will not 
 and let it rebuild. This affects development trees only: no released deployment ever applied the
 earlier form, and the test, e2e and container suites create a fresh database per run.
 
-`/readyz` returns 503 while migrations are pending. Point a readiness probe at
+`/readyz` returns 503 while migrations are pending and while the embedding model is still
+loading. The model loads on a background thread after the port opens, so a stopped workspace
+accepts connections as soon as the application is up instead of after the model is built, which
+matters behind a proxy that gives up on a refused connection after a few seconds. A search that
+arrives before the model is ready waits for it and then answers; a model that fails to load
+leaves `/readyz` at 503 with the reason `embedding model failed to load` and the error in the
+log. Point a readiness probe at
 `/readyz` and a liveness probe at `/healthz`. A workspace that terminates TLS itself
 answers neither without the client certificate, so it takes a TCP check instead
 (section 4a). Migrations run automatically at startup and are idempotent (FR-P6), so a
