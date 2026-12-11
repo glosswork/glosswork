@@ -13,6 +13,7 @@ third such family alongside ``test_config`` and ``test_agents_guide``.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -292,3 +293,57 @@ def test_every_change_plan_is_numbered_by_its_issue() -> None:
         if issue is None or issue.group(1) != match["number"]:
             offenders.append(f"{name}: its Issue row does not name #{match['number']}")
     assert offenders == [], "\n".join(offenders)
+
+
+# ------------------------------------------------ the change-plan directory on main
+
+CHANGES_DIR = "docs/changes/"
+CHANGES_README = "docs/changes/README.md"
+
+
+def strays_in_changes(tracked: list[str]) -> list[str]:
+    """Tracked files under ``docs/changes/`` other than its README."""
+    return [p for p in tracked if p.startswith(CHANGES_DIR) and p != CHANGES_README]
+
+
+def is_main(github_ref: str | None, branch: str) -> bool:
+    """Whether this checkout is ``main``. Under GitHub Actions the ref decides: a pull
+    request run is ``refs/pull/N/merge`` and a push to main is ``refs/heads/main``, so a
+    plan file on a branch under review can never fail this. Elsewhere, the checked-out
+    branch name."""
+    if github_ref:
+        return github_ref == "refs/heads/main"
+    return branch == "main"
+
+
+def _current_branch() -> str:
+    return subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+    ).stdout.strip()
+
+
+def test_only_the_readme_is_tracked_under_docs_changes_on_main() -> None:
+    """``docs/changes/README.md`` says it is the only permanent resident. A plan lives on
+    its branch and is deleted in the change's last commit; one that reaches ``main`` is a
+    second, stale specification (this has happened once). It can fail only on ``main``,
+    because a branch carries its plan by design."""
+    if not is_main(os.environ.get("GITHUB_REF"), _current_branch()):
+        pytest.skip("a plan file is expected on a change branch; this guard binds main only")
+    assert strays_in_changes(_tracked_files()) == [], (
+        "main carries a plan file; the change's closeout was skipped or reverted"
+    )
+
+
+def test_the_changes_guard_names_a_stray_and_only_binds_main() -> None:
+    """Fails if the rule stops naming a plan file, or starts binding a branch."""
+    tracked = [CHANGES_README, "docs/changes/68-some-plan.md", "docs/DATA_MODEL.md"]
+    assert strays_in_changes(tracked) == ["docs/changes/68-some-plan.md"]
+    assert strays_in_changes([CHANGES_README]) == []
+    assert is_main("refs/heads/main", "whatever") is True
+    assert is_main("refs/pull/68/merge", "main") is False
+    assert is_main(None, "main") is True
+    assert is_main(None, "68-some-branch") is False
+

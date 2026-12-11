@@ -185,6 +185,17 @@ holds is checked by `--check`, which needs the network and is not run in CI.
 the whole tree, is not in it. A push to `main` that is one merge commit on top of the previous
 `main` is classified the same way, because its tree is the tree the pull request's run tested.
 
+**The merge result is what has been tested, and why.** A pull request's CI run checks out
+the merge GitHub builds of the branch head into the base as it stands, not the head alone.
+That is only the tree that lands if `main` has not moved since, so the ruleset on `main`
+requires a branch to be up to date before it merges
+(`strict_required_status_checks_policy` in `scripts/github/ruleset-main.json`, pinned by
+`tests/test_ci_workflow.py`). When `main` moves, the branch is brought up to date locally
+(see "Branches and commits"), which re-runs CI on the new merge. Two changes in flight
+therefore land one after the other, each tested on top of the one before. Chosen over a merge
+queue because it needs no workflow change, and the cost at one change a day is one re-run of
+the second change. The `push` run on `main` is classified on the same assumption.
+
 **The backend suite runs as four shards, and every test still runs exactly once.** Each
 shard is its own job on its own runner, running the tests whose node id hashes to it:
 `--shard k/N` (`tests/conftest.py`) keeps a test when `zlib.crc32` of its node id, modulo N,

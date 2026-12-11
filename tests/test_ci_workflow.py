@@ -273,3 +273,29 @@ def test_the_shards_partition_the_suite() -> None:
     combined = [nodeid for part in parts for nodeid in part]
     assert len(set(combined)) == len(combined), "a test is in more than one shard"
     assert sorted(combined) == sorted(everything)
+
+
+def test_ci_and_release_install_the_uv_the_image_ships() -> None:
+    """The tested `uv` is the shipped `uv`. The Dockerfile pins one version with
+    `pip install uv==X`; both workflows pin theirs in `UV_VERSION`, and a difference means
+    the lockfile is resolved by one tool in CI and another in the image."""
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text()
+    shipped = re.findall(r"^RUN pip install .*\buv==([0-9][0-9.]*)\b", dockerfile, re.MULTILINE)
+    assert len(shipped) == 1, f"expected one `pip install uv==X` in the Dockerfile: {shipped}"
+    for name in ("ci.yml", "release.yml"):
+        workflow = yaml.safe_load((WORKFLOW.parent / name).read_text())
+        assert workflow["env"]["UV_VERSION"] == shipped[0], (
+            f"{name} installs uv {workflow['env']['UV_VERSION']}, the Dockerfile ships {shipped[0]}"
+        )
+
+
+def test_the_ruleset_requires_a_branch_to_be_up_to_date_before_it_merges() -> None:
+    """The merge result is what CI tested. A pull request's run builds the merge of its
+    head into the base as it stands, and a branch that is not up to date with `main` cannot
+    merge, so the tree that lands is the tree that was tested (CONTRIBUTING.md, "What CI
+    runs"). Turn this off and two changes in flight can each pass alone and break `main`
+    together."""
+    ruleset = json.loads(RULESET.read_text())
+    (rule,) = [r for r in ruleset["rules"] if r["type"] == "required_status_checks"]
+    assert rule["parameters"]["strict_required_status_checks_policy"] is True
+

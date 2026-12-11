@@ -47,7 +47,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  UV_VERSION: "0.12.19"
+  UV_VERSION: "0.9.18"
   UV_LINK_MODE: copy
   GHCR_IMAGE: ghcr.io/glosswork/glosswork
   HUB_IMAGE: docker.io/glosswork/glosswork
