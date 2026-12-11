@@ -40,7 +40,11 @@ Product code, the workflows' jobs and gates, `ci-ok`.
 
 ## Checklist
 
-Items 1 to 5 above, in order, one commit each.
+- [x] 1. Process rules, plan-on-main test, clean-shutdown report, CI comment, `uv` pin
+- [x] 2. Merge-result reason in CONTRIBUTING.md, ruleset setting pinned by a test
+- [x] 3. Blank-secret test, generated credentials, credential guard, redacted handoff failures
+- [x] 4. Visual masks by header, retrying matcher in `App.test.tsx`
+- [x] 5. MCP transport: already true on `main` (see Deviations)
 
 ## Accept
 
@@ -51,3 +55,21 @@ Items 1 to 5 above, in order, one commit each.
 - `uv run pytest -q container_tests/test_bootstrap_handoff.py` exits 0 (needs Docker)
 - `npm --prefix web run test` exits 0
 - a deliberately failing handoff assertion prints no token-shaped string
+
+## Accept output
+
+- `uv run pytest -q`: 2335 passed, 66 errors and failures, all from the embedding model being absent in the fresh worktree; the five affected files re-run after copying the model in: 137 passed, 3 xfailed.
+- `uv run pytest -q tests/test_mcp_transport.py`: 33 passed, exit 0.
+- `uv run pytest -q tests/test_bootstrap_handoff.py`: 13 passed.
+- `npm --prefix web run test` run beside the backend suite: 1320 passed.
+- `GW_IMAGE=glosswork:prod46 uv run pytest -s container_tests/test_clean_shutdown.py`: 10 passed; report carries `indexed_chunks_after_drain` 1400 for the graceful and killed arms.
+- Container handoff, read-only and operator-usage tests: 5 passed.
+- A deliberately failing run of each handoff test (first claim asserted as 409) printed `HTTP 201, error code None` and no token.
+- The blank-secret test fails when either `if not configured` (service) or `if settings.bootstrap_secret:` (config) is changed to an `is not None` check.
+
+## Deviations
+
+- Clause "a session refused over the in-memory transport carries this deployment's own message" and "`test_mcp_transport.py` exits 0 on its own": both were already true on `main` (the `refusal_opening` helper walks to the deployment's own `-32600`, and the file passes alone), so nothing changed.
+- The Playwright visual project was not run (macOS baselines, not in CI); the mask change is not repainted.
+- `uv` was pinned to the Dockerfile's 0.9.18 in both workflows, which is a downgrade from 0.12.19.
+
