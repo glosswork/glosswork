@@ -20,6 +20,23 @@ approves a plan before it is executed and merges the pull request afterward.
 
 ## One change at a time
 
+A change takes the **light lane** by default (when unsure, light): one session files the issue,
+writes a short plan (the problem, what changes, the Accept block), builds, closes out, pushes
+and opens the pull request, with no adversarial pass. A change that touches any of these takes
+the **full lane**:
+
+- sign-in, tokens, scopes, permissions, or any other security boundary
+- stored data: a migration, the storage module, backup or restore
+- the areas that do not delegate (see "Working with AI coding agents")
+- legal text, pricing, or anything a customer reads as a promise
+- CI or release workflows
+- anything that bills, deploys to production, or cannot be undone by reverting the merge
+
+A one-line change (a version pin, a config value, a copy fix) is light even when it sits near
+that list. The full lane is a plan, then one adversarial pass, then one run that builds and
+closes out. Steps 4 and 5 below are full-lane steps. `docs/changes/README.md` ("Two lanes")
+has the detail.
+
 1. **Open an issue.** It carries the *why*: the problem, and the evidence that it is real. Use
    the `Change` or `Bug` template. Label it. An observation you are not ready to act on uses the
    `Backlog` template, which applies the `backlog` label, and stays there; a labeled backlog
@@ -38,24 +55,26 @@ approves a plan before it is executed and merges the pull request afterward.
    is pushed once, when the change is finished and verified. Pushing for backup is free (a
    branch with no pull request runs no CI), but the pull request itself waits.
 
-4. **Run an adversarial pass over the plan before executing any of it.** Try to falsify your own
+4. **Full lane: run one adversarial pass over the plan before executing any of it.** Try to falsify your own
    premises. Every adversarial pass in this project has found real defects, and the premises that
    look most solid are the ones written from structural measurements rather than from actually
    reading the thing they describe. Findings go into the plan's own "Adversarial pass" section
    as `F1..Fn`, each with a disposition, and the fixes are folded into the plan text in place.
 
-5. **Get the plan approved as written, in the working session.** The maintainer is usually
+5. **Full lane: get the plan approved as written, in the working session.** The maintainer is usually
    present while the plan is written, and that is where it is approved. When they are not, send
    them the file. Amendments are folded into the plan by editing the affected text in place, not
    appended as a log: the file should always read as the current plan, and git holds what
    changed.
 
 6. **Execute in checklist order.** A deviation is recorded in the plan's "Deviations" section as
-   it happens, not reconstructed afterward and not silently absorbed.
+   it happens, not reconstructed afterward and not silently absorbed. While building, run only
+   the tests for what you touched.
 
-7. **Verify independently, locally.** Run the Accept block as written, not the checklist item
-   you remember executing. Keep the output. Do not assert completion from inspection. The
-   `verify` agent exists for this and has no write tools on purpose.
+7. **Run the whole suite once, at the end, then run the Accept block as written**, not the
+   checklist item you remember executing. Keep the output. Do not assert completion from
+   inspection. There is no separate verifier run: CI on the pull request is the independent
+   check.
 
 8. **Close it out in two commits.** First commit the plan's own final edits: the ticked
    checklist, the deviations, the Accept output. Then, in a second commit, move what stays true
@@ -73,8 +92,8 @@ approves a plan before it is executed and merges the pull request afterward.
 9. **Push once, and open the pull request once**, not as a draft, using the pull request
    template. Its description carries the plan's final text (a file added and deleted on one
    branch never appears in the pull request's diff), the Accept output, every deviation, and
-   the closeout. One push, one pull request, one CI run. Then, and only then, the maintainer
-   merges it.
+   the closeout. One push, one pull request, one CI run. Do not wait for CI: report the link and
+   the head commit, and stop. Then, and only then, the maintainer merges it.
 
 ## Branches and commits
 
@@ -373,17 +392,18 @@ Agents are a routine part of this workflow, and the discipline above is what mak
   config plumbing delegate well. The filter-AST compiler, the schema-proposal and coercion
   engine, indexing strategy, audit design, MCP tool and error copy, hybrid search ranking, and
   any change to the storage abstraction or to a decision in `docs/DESIGN_DECISIONS.md` do not.
-- **The plan is written by one session and executed by another.** An adversarial pass is worth
-  most when it is read by something that did not write the premises.
+- **On the full lane, the plan is attacked by a different session than the one that wrote it.**
+  The one adversarial pass is worth most when it is read by something that did not write the
+  premises.
 - **Hand `impl` one goal at a time**, naming the plan file, the sections to read, what must not
   change, the command that proves it done, and the instruction to stop and report rather than
   guess when the specification is ambiguous.
-- **`verify` runs the Accept block and reports `PASS` / `FAIL` / `NOT PROVEN`.** It has no write
-  tools, deliberately. `NOT PROVEN` means no test exists at all, and it is a distinct and
-  important outcome from `FAIL`.
+- **The build run runs the Accept block itself, once**, and reports `PASS` / `FAIL` / `NOT
+  PROVEN` with real output. `NOT PROVEN` means no test exists at all, and it is a distinct and
+  important outcome from `FAIL`. There is no separate verifier run.
 
-Agent-authored changes go through the same issue, plan, approval, and pull request path as any
-other. There is no fast lane.
+Agent-authored changes go through the same issue, plan and pull request path as any other, in
+the lane the change falls into.
 
 ## Reporting a security issue
 

@@ -72,7 +72,7 @@ back to `/readyz` and needs Docker and an image tag rather than the seeded corpu
 | `docs/PERFORMANCE.md` | Every measured number, the platform, and how to reproduce | Before changing the read path |
 | `docs/DESIGN.md` | The UI design system (DD-41): tokens, type, the mark, attribution primitives, components, screen intents | Any frontend or brand work |
 | `docs/AGENT_ONBOARDING.md` | How an agent onboards onto a *live deployment* over MCP. A product document, not a contributor one | Agent-facing work |
-| `docs/changes/README.md` | How a change is planned, adversarially passed, executed and verified, and the plan template | Before starting any change |
+| `docs/changes/README.md` | The two lanes, how a change is planned, adversarially passed (full lane), built and closed out, and the plan template | Before starting any change |
 | `THIRD_PARTY_NOTICES.md` | Licence and copyright notices for the three bundled fonts and the embedding model, where every other package's notice is, and what it deliberately does not cover | Before changing what the image bundles |
 | `THIRD_PARTY_LICENSES.md` | Generated: the licence text of every package the image installs from `uv.lock` or bundles from `web/package-lock.json`. Never edited by hand | Regenerate it whenever a lockfile changes |
 
@@ -264,22 +264,31 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow. In short:
   branch. It is deleted in the change's final commit, after its durable content has moved into
   the specifications. `docs/changes/README.md` holds the template, how to write a premise, and
   how to write an Accept criterion that can actually fail.
-- **A change is designed, attacked and built locally, then pushed once.** The pull request is
-  opened when the change is finished and verified, never as a draft beforehand: designing and
-  revising a change is a local loop, and GitHub is where a finished change goes. Pushing a
-  branch with no pull request runs no CI, so backup pushes are free; the pull request is what
-  waits.
+- **Light lane by default, full lane for risk.** A change takes the light lane (one session:
+  issue, short plan, build, closeout, pull request) unless it touches sign-in or another
+  security boundary, stored data (migrations, storage, backup or restore), the areas that do
+  not delegate, legal text, pricing or a customer promise, CI or release workflows, or anything
+  that bills, deploys to production or cannot be undone by reverting the merge. When unsure,
+  light. The full lane is a plan, one adversarial pass, then one run that builds and closes out
+  (`docs/changes/README.md`, "Two lanes").
+- **A change is built locally, then pushed once.** The pull request is opened when the change
+  is finished, never as a draft beforehand, and the run does not wait for CI: it reports the
+  link and the head commit and stops. Pushing a branch with no pull request runs no CI, so
+  backup pushes are free; the pull request is what waits.
+- **Run only the tests for what you touched while building, and the whole suite once at the
+  end**, before the Accept block. CI repeats the suite and is the independent check; there is
+  no separate verifier run.
 - **Every commit is `Glosswork <hello@glosswork.dev>`**, author and committer, set in the
   clone's local git config (`git config user.name Glosswork`, `git config user.email
   hello@glosswork.dev`). CI's `secrets` job fails any other address. The maintainer merges in
   GitHub's web page with "Create a merge commit", choosing `hello@glosswork.dev` as the commit
   email. Never press "Update branch": it writes a merge commit under an address GitHub picks.
   Bring a branch up to date locally instead (`CONTRIBUTING.md`, "Branches and commits").
-- **Run an adversarial pass over the plan before executing any of it.** Every adversarial pass
+- **Full lane: run one adversarial pass over the plan before executing any of it.** Every adversarial pass
   in this project has found real defects, and the premises that look most solid are the ones
   written from structural measurements rather than from reading the thing they describe.
   Findings land in the plan file as `F1..Fn` with a disposition each.
-- Get the plan approved as written. Fold amendments into it in place; `git` holds the history.
+- Full lane: get the plan approved as written. Fold amendments into it in place; `git` holds the history.
 - Do not claim completion from inspection. Run the commands.
 
 ## Traps
@@ -321,8 +330,7 @@ Each of these cost real time at least once.
   error. Every summary of that run said green, including one written after reading its output
   through a `grep` for the tallies, which discarded the status. Anything that reads a command's
   output for the answer it expects will miss this class; run the command and look at what it
-  returned. (This is also the argument for `verify` being a different session: it reports exit
-  status rather than reading for a conclusion.)
+  returned, and report its exit status rather than a reading of its output.
 - **Half a command is not the command.** The backend lint in the table above is
   `uv run ruff check . && uv run ruff format --check .`, and the second half went unrun across
   two whole changes because neither Accept block named it and the first half passes

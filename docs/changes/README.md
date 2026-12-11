@@ -13,12 +13,43 @@ approved before any code is written.
 
 - **It is a diff.** The adversarial pass edits premise 4 in place and `git` holds what changed,
   which a text field in a web form does not.
-- **Agents can read it.** `impl` and `verify` run against the working tree. A plan they cannot
+- **Agents can read it.** `impl` runs against the working tree. A plan they cannot
   open is a plan they will guess at.
 - **It survives the session.** A session that ends mid-change hands over a file, not a memory.
 - **It dies on purpose.** A work order has a limited life. Deleting it at merge is what stops
   `docs/changes/` from becoming a second, stale specification competing with `PRD.md`,
   `docs/DESIGN_DECISIONS.md` and the rest of the specification set.
+
+## Two lanes
+
+A change takes the **light lane** by default. When unsure, light. A one-line change (a version
+pin, a config value, a copy fix) is light even when it sits near the list below.
+
+**The full lane** is for a change that touches any of these:
+
+- sign-in, tokens, scopes, permissions, or any other security boundary
+- stored data: a migration, the storage module, backup or restore
+- the areas that do not delegate (the "keep work that requires judgment" rule under "Working this with agents" below)
+- legal text, pricing, or anything a customer reads as a promise
+- CI or release workflows
+- anything that bills, deploys to production, or cannot be undone by reverting the merge
+
+If a light-lane change turns out to alter how one of those areas behaves, stop and report: the
+lane was wrong.
+
+**A light-lane change takes one run.** One session files the issue, branches, writes a short
+plan (the problem, what changes, the Accept block) and commits it alone, builds the change,
+runs the Accept block itself, closes out, pushes and opens the pull request. There is no
+adversarial pass. The maintainer releasing the change is the approval to build.
+
+**A full-lane change takes three runs.** First, a plan: the issue, the branch, the plan file,
+committed alone. Second, one adversarial pass by a different session (step 4 below), whose
+material findings are folded into the plan, after which the maintainer approves the plan as
+written. Third, one run that builds the change, runs the Accept block, closes out, pushes and
+opens the pull request.
+
+**There is no separate verifier run and no separate closeout run.** The adversarial pass is
+what finds defects before code exists, and CI on the pull request is the independent check.
 
 ## Lifecycle
 
@@ -36,16 +67,23 @@ for backup is fine. Opening the pull request early is what costs, in CI runs and
 2. **Branch from `main`**, named `N-slug` for the change's number.
 3. **Write `docs/changes/<N>-<slug>.md`** from the template below and commit it **alone**, as
    `N: plan`.
-4. **Run the adversarial pass** against the plan, before any implementation. Findings go into
+4. **Run the adversarial pass** (full lane only, once) against the plan, before any
+   implementation. A second pass happens only when folding in the findings changed the design
+   itself: a different mechanism, a new component, or a new entry on the full-lane list.
+   Answering findings is not a design change. Findings go into
    the plan's own "Adversarial pass" section as `F1..Fn`, each with a disposition. Fixes are
    folded into the plan text in place; git holds what changed.
-5. **Get the plan approved as written**, in the working session. The maintainer is usually
+5. **Get the plan approved as written** (full lane), in the working session. The maintainer is usually
    present while the plan is written, and that is where it is approved. When they are not, send
    them the file. A pushed branch is not a substitute for someone reading the plan.
 6. **Execute in checklist order.** Every deviation is recorded in the plan's "Deviations"
-   section as it happens, not reconstructed afterward.
-7. **Verify** with the `verify` agent against the Accept block. It runs locally, which is what
-   anchoring the block to commands is for. Keep the output: it goes in the pull request.
+   section as it happens, not reconstructed afterward. While building, run only the tests for
+   what you touched.
+7. **Run the whole test suite once, at the end, then run the Accept block yourself.** No
+   separate verifier run: CI on the pull request is the independent check. Keep the output: it
+   goes in the pull request. Do not add a rehearsal, a restore proof or a second pass that the
+   Accept block does not need. A restore proof is run only when the change alters backup or
+   restore code.
 8. **Close it out in two commits**, in this order: first the plan's own final edits, then the
    commit that moves durable content to the specifications and deletes the plan file. **Keep a
    copy of its final text.** A file added and deleted on one branch never appears in the pull
@@ -59,7 +97,8 @@ for backup is fine. Opening the pull request early is what costs, in CI runs and
    first commit is what makes the plan's last state readable from `main` afterward.
 9. **Push, once. Open the pull request, once, and not as a draft**, using the pull request
    template: the plan's final text, the Accept output, the deviations and the closeout.
-   One push, one pull request, one CI run.
+   One push, one pull request, one CI run. Do not wait for CI: report the link and the head
+   commit, and stop. A red run comes back as the next run.
 10. **Then** the maintainer merges it, in GitHub's web page, once `ci-ok` is green. The
     closeout is part of the change, so it belongs in the change, not after it: a merge before
     the closeout carries the plan file onto `main`.
@@ -196,7 +235,6 @@ The division of labor that works here, and why:
 | **Planning session** (a full agent with repository access) | Reads the issue and the named specifications, writes `docs/changes/<N>-<slug>.md`, runs the adversarial pass, revises the plan | Write product code |
 | **Maintainer** | Approves the plan as written. Answers every design question the plan surfaces | Approve a plan that leaves a design question open |
 | **`impl`** | Executes one approved checklist item at a time, with the plan file and the named specification sections in front of it | Choose, when the plan is ambiguous. It stops and reports |
-| **`verify`** | Runs the Accept block and reports `PASS` / `FAIL` / `NOT PROVEN` with real output | Fix anything. It has no write tools, deliberately |
 
 Rules that make the split safe:
 
@@ -219,12 +257,13 @@ Rules that make the split safe:
   If the specification is ambiguous: stop and report the candidate readings. Do not choose.
   ```
 
-- **One goal at a time, verified before the next.** Parallel agents on one change produce a
-  diff nobody planned.
-- **A planning agent and an implementing agent should not be the same session.** The adversarial
-  pass is worth most when it is read by something that did not write the premises.
-- **Agent-authored changes go through the same issue, plan, approval and pull request path as
-  any other.** There is no fast lane.
+- **One goal at a time.** Parallel agents on one change produce a diff nobody planned.
+- **On the full lane, the session that attacks the plan is not the session that wrote it.** The
+  adversarial pass is worth most when it is read by something that did not write the premises.
+  There is no separate verifier: the build run runs the Accept block once and CI is the
+  independent check.
+- **Agent-authored changes go through the same issue, plan and pull request path as any
+  other**, in the lane the change falls into (see "Two lanes").
 
 ## Sequencing a series
 
