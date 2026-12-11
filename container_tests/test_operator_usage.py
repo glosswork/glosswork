@@ -51,12 +51,13 @@ HTTP_TIMEOUT_S = 30
 # a grace nothing runs on. Measured at 0.57 s.
 STOP_GRACE_S = 5
 
-# At least 32 characters, or the container refuses to start. Obviously a fixture rather
-# than a random-looking blob, so it does not trip a secret scanner.
-OPERATOR_TOKEN = "operator-token-for-container-tst"
-BOOTSTRAP_SECRET = "bootstrap-secret-for-container-t"
+# At least 32 characters, or the container refuses to start. Generated per run, so no
+# credential-shaped literal is committed.
+OPERATOR_TOKEN = ds.fresh_secret()
+BOOTSTRAP_SECRET = ds.fresh_secret()
+WRONG_OPERATOR_TOKEN = ds.fresh_secret()
 EMAIL = "admin@container-test.local"
-PASSWORD = "ContainerTest1234!"
+PASSWORD = ds.fresh_password()
 
 JSON_RPC_HEADERS = {
     "Accept": "application/json, text/event-stream",
@@ -145,7 +146,7 @@ def test_an_operator_reads_counts_over_http_and_a_stop_loses_none_of_them(
     assert refused.json()["error"]["code"] == "operator_token_refused"
 
     # A wrong operator token and no operator token get the same answer, byte for byte.
-    wrong = _usage(origin, "operator-token-for-container-XXX")
+    wrong = _usage(origin, WRONG_OPERATOR_TOKEN)
     absent = _usage(origin, None)
     assert wrong.status_code == absent.status_code == 401
     assert wrong.content == absent.content == refused.content
@@ -217,7 +218,7 @@ def test_operator_backup_downloads_the_artifact_when_the_deployment_opted_in(
         assert names[0] == "glosswork.sqlite3", names
 
         # A wrong credential on the same container gets the one refusal and no tar.
-        wrong = _operator_backup(origin, "operator-token-for-container-XXX")
+        wrong = _operator_backup(origin, WRONG_OPERATOR_TOKEN)
         assert wrong.status_code == 401, wrong.text
         assert wrong.json()["error"]["code"] == "operator_token_refused"
     finally:

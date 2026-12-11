@@ -21,6 +21,7 @@ Two things about the shape of every test here, both of them scars:
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -36,9 +37,11 @@ from glosswork.config import ConfigError, Settings, load_settings
 
 # The origin every app and every client in this module agrees on.
 ORIGIN = "https://acme.example"
-SECRET = "n6QHcLmR2vTkX8pZwFdJbY4sA7eG3uNq"
+# Generated per run, so no credential-shaped literal is committed; 43 characters against
+# the 32-character floor.
+SECRET = secrets.token_urlsafe(32)
 assert len(SECRET) >= 32
-PASSWORD = "correct-horse-battery-staple"
+PASSWORD = secrets.token_urlsafe(18)
 EMAIL = "admin@acme.example"
 
 JSON_RPC_HEADERS = {
@@ -89,6 +92,19 @@ def _audit_values(tmp_path: Path, name: str = "data") -> str:
     return json.dumps(rows, default=str)
 
 
+def _detail(response: Any) -> str:
+    """What a failure message may say about a claim's response: the status and the error
+    code, never the body. A claim that succeeds when a refusal was expected carries a live
+    admin token, and ``response.text`` would print it into the failure report."""
+    try:
+        body = response.json()
+    except ValueError:
+        return f"HTTP {response.status_code}, no JSON body"
+    error = body.get("error") if isinstance(body, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    return f"HTTP {response.status_code}, error code {code!r}"
+
+
 def _json(response: Any) -> dict[str, Any]:
     """The response body, asserted to *be* JSON first.
 
@@ -97,7 +113,7 @@ def _json(response: Any) -> dict[str, Any]:
     ``200 text/html`` (AGENTS.md, Traps). Reading the content type is what makes
     "this route does not exist" fail as an assertion rather than as a decode error.
     """
-    assert response.headers["content-type"].startswith("application/json"), response.text
+    assert response.headers["content-type"].startswith("application/json"), _detail(response)
     body: dict[str, Any] = response.json()
     return body
 
@@ -123,7 +139,7 @@ def test_first_claim_returns_the_handoff(tmp_path: Path) -> None:
         assert client.get("/readyz").json() == {"status": "ok"}
 
         response = _good_claim(client)
-        assert response.status_code == 201, response.text
+        assert response.status_code == 201, _detail(response)
         body = _json(response)
 
         assert body["token"].startswith("gw_pat_")
@@ -162,7 +178,7 @@ def test_second_claim_is_refused(tmp_path: Path) -> None:
         before = _counts(tmp_path)
 
         response = _good_claim(client, email="second@acme.example")
-        assert response.status_code == 409, response.text
+        assert response.status_code == 409, _detail(response)
         assert _error(response)["code"] == "bootstrap_claimed"
         assert _counts(tmp_path) == before
 
@@ -180,7 +196,7 @@ def test_claim_after_restart_is_refused(tmp_path: Path) -> None:
     restarted = _app(tmp_path, bootstrap_secret=SECRET)
     with TestClient(restarted, base_url=ORIGIN) as client:
         response = _good_claim(client, email="second@acme.example")
-        assert response.status_code == 409, response.text
+        assert response.status_code == 409, _detail(response)
         assert _error(response)["code"] == "bootstrap_claimed"
     assert _counts(tmp_path) == before
 
@@ -200,17 +216,17 @@ def test_wrong_or_absent_secret_is_refused(tmp_path: Path) -> None:
         before = _counts(tmp_path)
 
         wrong = _claim(client, secret="x" * 32, email=EMAIL, password=PASSWORD)
-        assert wrong.status_code == 401, wrong.text
+        assert wrong.status_code == 401, _detail(wrong)
         assert _error(wrong)["code"] == "invalid_credentials"
         assert _counts(tmp_path) == before
 
         absent = _claim(client, email=EMAIL, password=PASSWORD)
-        assert absent.status_code == 401, absent.text
+        assert absent.status_code == 401, _detail(absent)
         assert _error(absent)["code"] == "invalid_credentials"
         assert _counts(tmp_path) == before
 
         short = _claim(client, secret="x" * 32, email=EMAIL, password="short")
-        assert short.status_code == 401, short.text
+        assert short.status_code == 401, _detail(short)
         assert _error(short)["code"] == "invalid_credentials"
         assert _counts(tmp_path) == before
 
@@ -224,12 +240,37 @@ def test_claim_without_the_setting_is_feature_disabled(tmp_path: Path) -> None:
     with TestClient(app, base_url=ORIGIN) as client:
         before = _counts(tmp_path)
         response = _claim(client, secret=SECRET, email=EMAIL, password=PASSWORD)
-        assert response.status_code == 409, response.text
+        assert response.status_code == 409, _detail(response)
         body = _error(response)
         assert body["code"] == "feature_disabled"
         assert body["details"]["feature"] == "bootstrap"
         assert body["details"]["setting"] == "GW_BOOTSTRAP_SECRET"
         assert _counts(tmp_path) == before
+
+
+def test_a_blank_secret_starts_the_deployment_and_answers_feature_disabled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``GW_BOOTSTRAP_SECRET=`` (what ``.env.example`` ships, passed as an env file) counts
+    as unset, and both halves of that rest on truthiness: settings validation skips the
+    secret's checks (no ``GW_BASE_URL``, no 32-character floor), and the service treats an
+    empty secret as no secret. An ``is not None`` in either place breaks every deployment
+    started from that file. The first half fails as a ``ConfigError`` at ``load_settings``,
+    the second as a 401 where this asserts 409 ``feature_disabled``, so each is pinned on
+    its own."""
+    _isolate_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("GW_BOOTSTRAP_SECRET", "")
+
+    settings = load_settings()  # half one: validation does not refuse a blank secret
+    assert settings.bootstrap_secret == ""
+
+    app = create_app(settings)  # half two: the deployment starts and answers the claim
+    with TestClient(app) as client:
+        assert client.get("/readyz").json() == {"status": "ok"}
+        response = _claim(client, secret=SECRET, email=EMAIL, password=PASSWORD)
+        assert response.status_code == 409, _detail(response)
+        assert _error(response)["code"] == "feature_disabled"
+
 
 
 # ----------------------------------------------- after an environment bootstrap
@@ -254,7 +295,7 @@ def test_claim_after_environment_bootstrap_is_refused(tmp_path: Path) -> None:
     restarted = _app(tmp_path, bootstrap_secret=SECRET)
     with TestClient(restarted, base_url=ORIGIN) as client:
         response = _good_claim(client)
-        assert response.status_code == 409, response.text
+        assert response.status_code == 409, _detail(response)
         assert _error(response)["code"] == "bootstrap_claimed"
     assert _counts(tmp_path) == before
 
@@ -302,7 +343,7 @@ def test_no_secret_reaches_logs_or_audit(tmp_path: Path, capfd: Any) -> None:
     app = _app(tmp_path, bootstrap_secret=SECRET)
     with TestClient(app, base_url=ORIGIN) as client:
         response = _good_claim(client)
-        assert response.status_code == 201, response.text
+        assert response.status_code == 201, _detail(response)
         token = response.json()["token"]
 
     out, err = capfd.readouterr()
@@ -396,12 +437,12 @@ def test_malformed_or_weak_body_is_refused_without_echo(tmp_path: Path) -> None:
         before = _counts(tmp_path)
 
         malformed = _claim(client, secret=SECRET)
-        assert malformed.status_code == 422, malformed.text
+        assert malformed.status_code == 422, _detail(malformed)
         assert SECRET not in malformed.text
         assert _counts(tmp_path) == before
 
         weak = _claim(client, secret=SECRET, email=EMAIL, password="short")
-        assert weak.status_code == 422, weak.text
+        assert weak.status_code == 422, _detail(weak)
         assert _error(weak)["code"] == "validation_failed"
         assert SECRET not in weak.text
         assert _counts(tmp_path) == before
@@ -419,7 +460,7 @@ def test_claim_with_an_agent_label_echoes_it_and_stores_it(tmp_path: Path) -> No
         response = _claim(
             client, secret=SECRET, email=EMAIL, password=PASSWORD, agent_label="hosting-operator"
         )
-        assert response.status_code == 201, response.text
+        assert response.status_code == 201, _detail(response)
         body = _json(response)
         assert body["agent_label"] == "hosting-operator"
 
@@ -436,5 +477,5 @@ def test_claim_without_an_agent_label_echoes_null(tmp_path: Path) -> None:
     app = _app(tmp_path, bootstrap_secret=SECRET)
     with TestClient(app, base_url=ORIGIN) as client:
         response = _good_claim(client)
-        assert response.status_code == 201, response.text
+        assert response.status_code == 201, _detail(response)
         assert _json(response)["agent_label"] is None

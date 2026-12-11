@@ -36,10 +36,10 @@ READY_TIMEOUT_S = 90
 HTTP_TIMEOUT_S = 30
 
 # At least 32 characters, or the container refuses to start (and the fail-fast is
-# the point: the length floor is checked at boot, not at claim time).
-SECRET = "n6QHcLmR2vTkX8pZwFdJbY4sA7eG3uNq"
+# the point: the length floor is checked at boot, not at claim time). Generated per run.
+SECRET = ds.fresh_secret()
 EMAIL = "admin@container-test.local"
-PASSWORD = "ContainerTest1234!"
+PASSWORD = ds.fresh_password()
 
 JSON_RPC_HEADERS = {
     "Accept": "application/json, text/event-stream",
@@ -97,7 +97,7 @@ def test_a_fresh_container_hands_back_its_first_credential_once(
     _wait_until_ready(origin, cid)
 
     first = _claim(origin, EMAIL)
-    assert first.status_code == 201, first.text
+    assert first.status_code == 201, ds.describe_failure(first)
     handoff = first.json()
     assert handoff["token"].startswith("gw_pat_")
     assert handoff["token_prefix"] == handoff["token"][:8]
@@ -107,7 +107,7 @@ def test_a_fresh_container_hands_back_its_first_credential_once(
     assert first.headers["cache-control"] == "no-store"
 
     second = _claim(origin, "second@container-test.local")
-    assert second.status_code == 409, second.text
+    assert second.status_code == 409, ds.describe_failure(second)
     assert second.json()["error"]["code"] == "bootstrap_claimed"
 
     credential = {"Authorization": f"Bearer {handoff['token']}"}

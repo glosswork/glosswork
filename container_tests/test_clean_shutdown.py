@@ -400,10 +400,15 @@ def _batch_lines(log: str) -> list[dict[str, Any]]:
 
 
 def _yardstick(arm: Arm, expected_chunks: int) -> dict[str, Any]:
-    """The five clauses "no lost work" means, measured rather than inferred."""
+    """The five clauses "no lost work" means, measured rather than inferred.
+
+    Also records the arm's post-drain ``indexed_chunks`` in the report as
+    ``indexed_chunks_after_drain``, so the number the assertion compared is in the run
+    artifact beside the control's, not only inside a failure message."""
     status = arm.wait_for(
         lambda body: bool(body["pending_jobs"] == 0), timeout=DRAIN_TIMEOUT_S, interval=0.5
     )
+    REPORT.setdefault(arm.name, {})["indexed_chunks_after_drain"] = status["indexed_chunks"]
     assert status["indexed_chunks"] == expected_chunks, (
         f"[{arm.name}] indexed_chunks is {status['indexed_chunks']}, the control arm "
         f"reached {expected_chunks} over the identical corpus. A re-indexed source and a "
@@ -763,3 +768,7 @@ def test_the_measured_numbers_are_reported(
     if destination:
         Path(destination).write_text(json.dumps(REPORT, indent=2, default=str) + "\n")
     assert set(REPORT) == {"sizing", "control", "graceful", "killed"}
+    for arm_name in ("graceful", "killed"):
+        assert "indexed_chunks_after_drain" in REPORT[arm_name], (
+            f"the {arm_name} arm's post-drain indexed_chunks is not in the report"
+        )
