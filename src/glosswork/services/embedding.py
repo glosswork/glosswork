@@ -236,6 +236,10 @@ def build_provider(
     return require_supported_dimensions(OnnxBgeProvider(model_dir, model_name), expected_dimensions)
 
 
+#: The longest a search waits for the model to finish loading (change 66).
+QUERY_WAIT_SECONDS = 30.0
+
+
 class DeferredProvider:
     """A provider whose model loads on a background thread (change 66).
 
@@ -244,9 +248,10 @@ class DeferredProvider:
     process opens its port first and loads the model after. ``model_id`` is known
     without the model and answers at once. Anything that needs the model
     (``token_offsets``, ``embed_query``, ``embed_passages``, ``dimensions``) starts the
-    load if nobody has, **waits** for it, and re-raises the load error if it failed: a
-    search that lands in the first seconds is slow, not an error. ``/readyz`` reads
-    ``is_ready`` and ``load_error`` and stays 503 until the model is loaded.
+    load if nobody has, **waits** for it (a search for at most ``QUERY_WAIT_SECONDS``), and
+    re-raises the load error if it failed: a search that lands in the first seconds is slow,
+    not an error. ``/readyz`` reads ``is_ready`` and ``load_error`` and stays 503 until the
+    model is loaded.
     """
 
     def __init__(self, model_id: str, loader: Callable[[], EmbeddingProvider]) -> None:
@@ -289,9 +294,13 @@ class DeferredProvider:
         finally:
             self._loaded.set()
 
-    def _ready_provider(self) -> EmbeddingProvider:
+    def _ready_provider(self, timeout: float | None = None) -> EmbeddingProvider:
         self.start()
-        self._loaded.wait()
+        if not self._loaded.wait(timeout):
+            raise TimeoutError(
+                f"The embedding model was not ready after {timeout:g} s. Try again shortly, "
+                "or search in keyword mode, which does not need it."
+            )
         if self._error is not None:
             raise self._error
         assert self._provider is not None
@@ -305,7 +314,9 @@ class DeferredProvider:
         return self._ready_provider().token_offsets(text)
 
     def embed_query(self, text: str) -> list[float]:
-        return self._ready_provider().embed_query(text)
+        # The one caller on a request path, so the one bounded wait: a search never waits
+        # on the model without limit. The worker's calls wait as long as the load takes.
+        return self._ready_provider(QUERY_WAIT_SECONDS).embed_query(text)
 
     def embed_passages(self, texts: Sequence[str]) -> list[list[float]]:
         return self._ready_provider().embed_passages(texts)

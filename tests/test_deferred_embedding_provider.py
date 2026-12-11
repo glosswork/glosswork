@@ -76,6 +76,18 @@ def test_a_query_before_the_model_is_ready_waits_then_answers() -> None:
     assert len(answers) == 1 and len(answers[0]) == 384
 
 
+def test_a_query_never_waits_on_the_model_without_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    import glosswork.services.embedding as embedding
+
+    monkeypatch.setattr(embedding, "QUERY_WAIT_SECONDS", 0.2)
+    loader = GatedLoader()
+    provider = DeferredProvider("fake-model@test", loader)
+    with pytest.raises(TimeoutError, match="keyword mode"):
+        provider.embed_query("hello")
+    loader.gate.set()
+    assert provider.embed_query("hello")  # and it still works once the model is there
+
+
 def test_the_load_runs_once_however_many_callers() -> None:
     calls: list[int] = []
 
