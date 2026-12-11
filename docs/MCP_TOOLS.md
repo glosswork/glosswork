@@ -61,8 +61,8 @@ request carrying no credential is refused on every request method that returns d
 `initialize` handshake included, not merely every call after it.** The refusal's text depends on
 the deployment. Where email codes are on, which is every hosted workspace, it says to make a
 token in the workspace's web app (sign in at the base URL, open Setup, mint one under Personal
-access tokens), because a hosted customer cannot run the operator CLI. Everywhere else it names
-the CLI's `mint-token`, unchanged. Both texts say the request "carried no credential". The mint
+access tokens), because a hosted customer cannot run the operator CLI. Everywhere else it asks the person to get a token from whoever runs the workspace, and names no
+command and not the product, because a caller with no credential has not shown it may know either. Both texts say the request "carried no credential". The mint
 response (`POST /api/v1/access-tokens`) is sent with `Cache-Control: no-store`.
 
 The rule is stated as the server rather than as a list (DD-15), because a list of gated methods is
@@ -78,7 +78,11 @@ version and lists its tools.
 the same on both: a legacy JSON-RPC request is refused with **HTTP 200** carrying that error, and a
 request using the modern per-request `_meta` envelope is refused with **HTTP 400** carrying it. The
 split is a property of the transport layer, not of the gate. `server/discover` exists only on the
-modern wire, so a refused discovery is always the 400 form.
+modern wire, so a refused modern discovery is the 400 form. A legacy-shaped `server/discover` is
+refused with HTTP 200 like any other legacy request. Both carry code `-32600`. The four methods the
+SDK declares and this server does not register (`completion/complete`, `logging/setLevel`,
+`resources/subscribe`, `resources/unsubscribe`) are gated the same way, so an uncredentialed caller
+gets the same refusal and writes nothing to the error log.
 
 Notifications are not gated and must not be: they carry no request id and have no response, so a
 compliant client that sends one before it sends a token would see a protocol error it could not
@@ -959,6 +963,7 @@ a machine-readable `code`, a message that says what to do next, and structured `
 | `feature_disabled` | The deployment has this capability turned off (`details.feature`, `details.setting`) | Use `details.use_instead` when present, or ask an administrator to enable it; the call's arguments were valid (DD-19) |
 | `workspace_read_only` | The deployment runs with `GW_READ_ONLY` on, so this write changed nothing (DD-38). Reads, search and export still work. `details` carries `subscribe_url` (or `null`), `setting`, and `attempted` (the tool name) | Tell the person the workspace is read-only and, when `details.subscribe_url` is set, that subscribing there makes changes possible again; without one, an administrator of the deployment turned writes off. Retrying, or another token, never helps |
 | `payload_too_large` | The request body exceeds this deployment's limit (DD-18). One setting, `GW_MAX_REQUEST_BYTES`, governs the cap on both surfaces, so the refusal is identical on REST and on MCP | Send less data; `details` carries `limit_bytes` and the `limit_name` an administrator would raise |
+| `invalid_host` | The `/mcp` `Host` allowlist refused the address used (HTTP 421). `details` carries `host`, `allowed_hosts` and `setting` | Connect with one of `details.allowed_hosts` (`localhost` and `127.0.0.1` are different strings to the allowlist), or have an administrator add the address to `GW_MCP_ALLOWED_HOSTS` |
 | `internal_error` | Something the system could not classify (DD-19) | Retry once; if it repeats, quote `details.request_id` to an administrator, who can find the traceback in the application log |
 
 **A `validation_failed` from a filter names the field it was about** (DD-48), in `details.field_key`

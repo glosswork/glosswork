@@ -316,12 +316,12 @@ HOSTED_NO_CREDENTIAL = (
     "{base_url}, open Setup, and mint one under Personal access tokens."
 )
 
-#: ``_NO_CREDENTIAL_MESSAGE`` as it stood at ``e8f5121``, copied as a literal so the fence
-#: below compares against the text rather than against the constant itself (F2).
-SELF_HOSTED_NO_CREDENTIAL_AT_E8F5121 = (
+#: ``_NO_CREDENTIAL_MESSAGE`` as a literal, so the fence below compares against the text
+#: rather than against the constant itself (F2). It names neither the product nor an admin
+#: command, because the caller has not shown it may know either.
+SELF_HOSTED_NO_CREDENTIAL = (
     "This request carried no credential. Send a personal access token as "
-    "'Authorization: Bearer gw_pat_...'. An administrator can mint one for you, or "
-    "create the first one out of band with 'python -m glosswork.admin mint-token'."
+    "'Authorization: Bearer gw_pat_...'. Ask the person who runs this workspace for one."
 )
 
 
@@ -365,9 +365,11 @@ def test_no_credential_message_hosted_mcp(
 
 
 def test_no_credential_message_self_hosted(tmp_path: Path) -> None:
-    """**A fence, not coverage** (F2): change 57 leaves the self-hosted text alone, so this
-    cannot fail on the unfixed tree. It is here so a later edit to the hosted branch cannot
-    move the self-hosted text unnoticed."""
+    """The self-hosted text names no admin command and not the product, and a later edit to
+    the hosted branch cannot move it unnoticed."""
     settings = Settings(data_dir=tmp_path)
     assert not settings.email_codes_enabled
-    assert auth_module.no_credential_message(settings) == SELF_HOSTED_NO_CREDENTIAL_AT_E8F5121
+    message = auth_module.no_credential_message(settings)
+    assert message == SELF_HOSTED_NO_CREDENTIAL
+    assert "mint-token" not in message
+    assert "glosswork" not in message.lower()

@@ -493,3 +493,38 @@ async def test_a_valid_credential_is_unaffected_by_the_wider_gate(tmp_path: Path
     async with http_session(app, token=admin_token) as session:
         assert session.protocol_version == PROTOCOL_VERSION
         assert tool_names(await session.list_tools()) == READ_TOOLS | WRITE_TOOLS | ADMIN_TOOLS
+
+
+#: Methods the SDK declares but this server registers no handler for. An uncredentialed
+#: caller reaching the SDK's missing-handler path used to write an ERROR traceback.
+UNREGISTERED_SDK_METHODS = (
+    "completion/complete",
+    "logging/setLevel",
+    "resources/subscribe",
+    "resources/unsubscribe",
+)
+
+
+@pytest.mark.parametrize("method", UNREGISTERED_SDK_METHODS)
+def test_an_uncredentialed_unregistered_method_writes_no_error_log(
+    anon_client: TestClient, method: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The four methods the SDK declares and the server does not register answer an
+    uncredentialed caller with a refusal and leave the application log free of ERROR
+    entries, so a stranger cannot fill the log with tracebacks."""
+    capfd.readouterr()
+    response = anon_client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": {}},
+        headers=JSON_RPC_HEADERS,
+    )
+    body = response.json()
+    assert "result" not in body, body
+    assert "error" in body, body
+    out, err = capfd.readouterr()
+    errors = [
+        line
+        for line in (out + err).splitlines()
+        if '"level": "error"' in line or "Traceback (most recent call last)" in line
+    ]
+    assert not errors, errors

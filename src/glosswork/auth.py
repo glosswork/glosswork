@@ -132,8 +132,7 @@ def bearer_token(authorization_header: str | None) -> str | None:
 
 _NO_CREDENTIAL_MESSAGE = (
     "This request carried no credential. Send a personal access token as "
-    "'Authorization: Bearer gw_pat_...'. An administrator can mint one for you, or "
-    "create the first one out of band with 'python -m glosswork.admin mint-token'."
+    "'Authorization: Bearer gw_pat_...'. Ask the person who runs this workspace for one."
 )
 
 

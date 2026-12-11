@@ -10,7 +10,7 @@ import { invalidateOnForbidden } from "../access/forbiddenRecovery";
 import { updateRecord } from "../api/records";
 import type { FieldDoc } from "../api/objectTypes";
 import type { RecordDoc } from "../api/records";
-import { parseVersionConflict } from "./apiErrors";
+import { parseVersionConflict, refusalMessage } from "./apiErrors";
 import type { ConflictDetails } from "./mergeConflict";
 
 export interface InlineEditConflict {
@@ -63,7 +63,7 @@ export function useInlineCellEdit({
           setError(forbidden.message);
           return;
         }
-        setError(caught instanceof Error ? caught.message : "Failed to save the edit.");
+        setError(refusalMessage(caught, "Failed to save the edit."));
       }
     },
     [onConflict, onSuccess, queryClient],
