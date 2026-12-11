@@ -298,4 +298,3 @@ def test_the_ruleset_requires_a_branch_to_be_up_to_date_before_it_merges() -> No
     ruleset = json.loads(RULESET.read_text())
     (rule,) = [r for r in ruleset["rules"] if r["type"] == "required_status_checks"]
     assert rule["parameters"]["strict_required_status_checks_policy"] is True
-

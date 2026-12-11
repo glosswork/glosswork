@@ -346,4 +346,3 @@ def test_the_changes_guard_names_a_stray_and_only_binds_main() -> None:
     assert is_main("refs/pull/68/merge", "main") is False
     assert is_main(None, "main") is True
     assert is_main(None, "68-some-branch") is False
-

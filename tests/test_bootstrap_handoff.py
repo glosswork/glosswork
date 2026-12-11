@@ -272,7 +272,6 @@ def test_a_blank_secret_starts_the_deployment_and_answers_feature_disabled(
         assert _error(response)["code"] == "feature_disabled"
 
 
-
 # ----------------------------------------------- after an environment bootstrap
 
 

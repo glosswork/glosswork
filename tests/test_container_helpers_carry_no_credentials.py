@@ -117,6 +117,6 @@ def test_the_detector_sees_the_literals_it_exists_to_refuse() -> None:
         'SUBSCRIBE_URL = "https://example.com/subscribe?token=abc"\n'
         'EVENT = "embedding_jobs_reclaimed"\n'
         'prefix = "gw_pat_"\n'
-        'secret = generate()\n'
+        "secret = generate()\n"
     )
     assert _offenders(ordinary, "x.py") == []
