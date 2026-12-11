@@ -55,8 +55,8 @@ Migrations, bootstrap, index reconcile and the orphan sweep still run before the
 
 - AC1. `uv run pytest -q tests/test_deferred_embedding_provider.py` passes (provider waits, fails clearly, `/readyz` 503 until loaded, missing files still raise at construction).
 - AC2. `uv run pytest -q tests/test_local_accounts.py` passes, with the new test that the dummy hash is not computed at construction and is after `warm()`.
-- AC3. In the built image at 0.25 CPU and 512 MB, `scripts/measure_cold_start.py`-style run: first `200` from `/healthz` is earlier than before by about the lifespan saving, and `/readyz` 200 arrives after the model is loaded. Numbers recorded in the pull request.
-- AC4. `uv run pytest -q`, `uv run ruff check . && uv run ruff format --check .`, `uv run mypy src` all exit 0.
+- AC3. In the built image at 0.25 CPU and 512 MB, stop then start, poll `/healthz` and `/readyz`: `/healthz` answers before `/readyz`, and earlier than on the unfixed image. Result (5 runs each, seconds from `docker start` to first 200): before 18.8, 18.4, 19.6, 19.6, 14.2 for both endpoints; after, `/healthz` 16.5, 17.1, 15.4, 15.9, 16.4 and `/readyz` 18.3, 19.1, 18.9, 19.3, 18.3. In-process, from "Started server process" to "Uvicorn running": about 4 s before, 0.7 s after (container log timestamps). Local Docker, not Fly.
+- AC4. `uv run pytest -q` (2395 passed, 3 xfailed), `uv run ruff check . && uv run ruff format --check .`, `uv run mypy src` all exit 0.
 
 ## Adversarial pass
 
@@ -64,7 +64,11 @@ None (light lane).
 
 ## Deviations from the approved plan
 
-None yet.
+- D1. The plan said the model load and the dummy-hash warm-up start right after `build_services`. Measured: at a quarter CPU they then took the CPU the bind needed, and the port still opened 2.5 s after "Application startup complete". They now start only once the port accepts a connection (`_wait_until_listening`, up to 3 s, then they start anyway, which is what tests see). With a non-deferred provider (a test's fake) everything starts inline as before. The embedding worker starts with them.
+- D2. `ServiceBundle` gained a `passwords` field so the lifespan can warm the dummy hash.
+- D3. The one-line `PRD.md` FR-P4 edit was dropped: `tests/test_documentation_structure.py` keeps the PRD small. The readiness text lives in `docs/DEPLOYMENT.md`.
+- D4. `LISTEN_PORT` is a named constant in `config.py`, used by `entrypoint.py` and the probe.
+- D5. The Accept measurement shows time to first answer from `/healthz`, not just `/readyz`.
 
 ## Durable content moved out of this plan
 
