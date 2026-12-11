@@ -36,9 +36,9 @@ No em dashes. No personal names or addresses beyond `hello@glosswork.dev`.
 
 ## Checklist
 
-- [ ] Rewrite the lanes, adversarial pass, verification and test-run rules in the three documents.
-- [ ] Run `grep -rn -i "no fast lane" AGENTS.md CONTRIBUTING.md docs/changes/README.md`.
-- [ ] Run the structural tests.
+- [x] Rewrite the lanes, adversarial pass, verification and test-run rules in the three documents.
+- [x] Run `grep -rn -i "no fast lane" AGENTS.md CONTRIBUTING.md docs/changes/README.md`.
+- [x] Run the structural tests.
 
 ## Accept
 
@@ -56,3 +56,8 @@ None.
 ## Durable content moved out of this plan
 
 The three documents above.
+
+## Accept output
+
+- AC1: `grep -rn -i "no fast lane" AGENTS.md CONTRIBUTING.md docs/changes/README.md` exit 1.
+- AC2: `uv run pytest -q -m structural` printed `107 passed, 2280 deselected`, exit 0. The full suite was not run: documents only, and the structural lane is every test that reads documentation.
