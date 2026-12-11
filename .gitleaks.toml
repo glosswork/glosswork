@@ -23,3 +23,10 @@ condition = "AND"
 paths = ['''^web/src/routes/FirstRun\.test\.tsx$''']
 regexTarget = "match"
 regexes = ['''^gw_pat_firstrunfirstrunfirstrunfirstrun$''']
+
+[[allowlists]]
+description = "The credential guard's own test quotes the retired bootstrap fixture to prove the guard sees it; commit ec4a3ef held it as a literal, and it is not a credential anywhere"
+condition = "AND"
+paths = ['''^tests/test_container_helpers_carry_no_credentials\.py$''']
+regexTarget = "match"
+regexes = ['''n6QHcLmR2vTkX8pZwFdJbY4sA7eG3uNq''']

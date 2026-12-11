@@ -106,9 +106,11 @@ def test_the_detector_sees_the_literals_it_exists_to_refuse() -> None:
     """Fails if the rule stops finding the old shapes, or starts refusing ordinary text."""
     old_password = 'def bootstrap_admin(password: str = "ContainerTest1234!"): ...'
     assert _offenders(old_password, "x.py")
-    old_secret = 'SECRET = "n6QHcLmR2vTkX8pZwFdJbY4sA7eG3uNq"'
+    # The retired fixture, assembled here so this file commits no such literal itself.
+    retired = "n6QHcLmR2vTkX8pZ" + "wFdJbY4sA7eG3uNq"
+    old_secret = f'SECRET = "{retired}"'
     assert len(_offenders(old_secret, "x.py")) == 2  # by name, and by shape
-    renamed = 'VALUE = "n6QHcLmR2vTkX8pZwFdJbY4sA7eG3uNq"'
+    renamed = f'VALUE = "{retired}"'
     assert _offenders(renamed, "x.py")
     lowercase_named = 'OPERATOR_TOKEN = "operator-token-for-container-tst"'
     assert _offenders(lowercase_named, "x.py")
