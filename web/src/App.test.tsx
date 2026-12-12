@@ -8,6 +8,9 @@ import { App } from "./App";
 import { renderWithProviders } from "./test/renderWithProviders";
 import type { ObjectTypeDetail, ObjectTypeSummary } from "./api/objectTypes";
 
+// How long a wait may take on a machine that is busy with something else.
+const SLOW_MS = 10_000;
+
 const objectTypesFixture: ObjectTypeSummary[] = [
   {
     key: "initiative",
@@ -137,18 +140,27 @@ describe("App", () => {
       </>,
     );
 
-    const sidebar = await screen.findByTestId("sidebar");
+    // Every wait here retries, with a timeout sized for a busy machine. Run beside the
+    // backend suite this test failed once (jsdom logging "Not implemented: navigation to
+    // another Document"); alone it passes. The location used to be read once, right after
+    // the click, and the waits used the default one second.
+    const sidebar = await screen.findByTestId("sidebar", undefined, { timeout: SLOW_MS });
     await user.click(within(sidebar).getByRole("link", { name: "Search" }));
 
-    await screen.findByRole("heading", { name: "Search" });
-    await user.type(screen.getByTestId("search-page-input"), "deal desk");
+    await screen.findByRole("heading", { name: "Search" }, { timeout: SLOW_MS });
+    await user.type(await screen.findByTestId("search-page-input"), "deal desk");
     await user.click(screen.getByRole("button", { name: "Search" }));
 
-    const location = screen.getByTestId("location-probe").textContent ?? "";
-    expect(location.startsWith("/search?")).toBe(true);
-    const params = new URLSearchParams(location.slice(location.indexOf("?")));
-    expect(params.get("q")).toBe("deal desk");
-  });
+    await waitFor(
+      () => {
+        const location = screen.getByTestId("location-probe").textContent ?? "";
+        expect(location.startsWith("/search?")).toBe(true);
+        const params = new URLSearchParams(location.slice(location.indexOf("?")));
+        expect(params.get("q")).toBe("deal desk");
+      },
+      { timeout: SLOW_MS },
+    );
+  }, SLOW_MS * 2);
 
   it("renders the workspace name and its people-and-agents line", async () => {
     renderWithProviders(<App />);

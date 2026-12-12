@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import socket
 import subprocess
 import time
@@ -281,7 +282,7 @@ def create_container(
     first test here needing a named volume **and** a published port at once: a volume
     because the whole proof is stop, restart, and find the same queue; a port because
     the container is bootstrapped over HTTP, which is what keeps a second copy
-    of :func:`bootstrap_admin`'s committed password literal out of this directory.
+    of :func:`bootstrap_admin`'s password logic out of this directory.
     Publishing a port drops ``--network none``, because the two cannot both hold: the
     loopback publication is bound to ``127.0.0.1`` so the container is reachable from
     this host and from nowhere else.
@@ -396,15 +397,45 @@ def exec_in(
     return _run(cmd, input_bytes=stdin, timeout=timeout)
 
 
+def fresh_secret() -> str:
+    """A bootstrap secret or operator token generated for this run, 43 characters against
+    the 32-character floor. Generated, never written down, so no credential-shaped literal
+    lives in this directory (``tests/test_container_helpers_carry_no_credentials.py``)."""
+    return secrets.token_urlsafe(32)
+
+
+def fresh_password() -> str:
+    """An account password generated for this run, 24 characters against a policy that is a
+    length floor of 12 and nothing else (``services/passwords.py``)."""
+    return secrets.token_urlsafe(18)
+
+
+def describe_failure(response: Any) -> str:
+    """What an assertion message may say about a response that could hold a credential.
+
+    The status and the error code, never the body: a bootstrap claim that succeeds when
+    the test expected a refusal carries a live admin token, and an assertion message that
+    prints ``response.text`` would put it in a CI log."""
+    code: object = None
+    try:
+        body = response.json()
+        error = body.get("error") if isinstance(body, dict) else None
+        code = error.get("code") if isinstance(error, dict) else None
+    except ValueError:
+        pass
+    return f"HTTP {response.status_code}, error code {code!r}"
+
+
 def bootstrap_admin(
     cid: str,
     *,
     email: str = "admin@container-test.local",
-    password: str = "ContainerTest1234!",
+    password: str | None = None,
 ) -> str:
     """Create the first admin and mint an admin PAT through the operator CLI
     (FR-P3), exactly the bootstrap path a credential-only deployment needs. Returns
-    the plaintext token."""
+    the plaintext token. The password is generated unless the caller passes one."""
+    password = password or fresh_password()
     create = exec_in(
         cid,
         [

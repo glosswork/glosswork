@@ -84,6 +84,17 @@ for backup is fine. Opening the pull request early is what costs, in CI runs and
    goes in the pull request. Do not add a rehearsal, a restore proof or a second pass that the
    Accept block does not need. A restore proof is run only when the change alters backup or
    restore code.
+
+   **A change that adds a migration runs the whole suite once before believing any count of
+   what it turns red.** A search for one spelling of a pinned constant (the `{1..9}` literal)
+   finds one spelling of it: five more pins of the migration set sat in shapes that grep could
+   not match, and only the full suite found them.
+
+   **A collected count does not prove a test ran.** `--collect-only`, a `-k` expression that
+   matched nothing, a deselected test and a skip all leave the count unchanged or higher.
+   What proves a test ran is its own line in the output of a run by node id with `-v`
+   (`PASSED`, not `SKIPPED`), or its `testcase` in the `--junitxml` report with no `skipped`
+   child. For a new assertion, that run also has to have failed once against the unfixed tree.
 8. **Close it out in two commits**, in this order: first the plan's own final edits, then the
    commit that moves durable content to the specifications and deletes the plan file. **Keep a
    copy of its final text.** A file added and deleted on one branch never appears in the pull

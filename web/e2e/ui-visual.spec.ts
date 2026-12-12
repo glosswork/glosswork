@@ -2030,13 +2030,18 @@ test.describe("people and setup", () => {
     // Last used cell updates on every request this suite makes, including the page load above.
     // Two cells now rather than a whole `<dl>`, which is the table paying for itself.
     //
-    // **The indices are positional, and adding a column moves them.** When the Agent column went
-    // in as the second column, `nth(1)` became Agent and `nth(4)` became Expires: the mask covered
-    // two stable cells and left the random prefix and the live Last used timestamp pixel-checked,
-    // which would have committed a baseline that fails on the next fresh database. Prefix is
-    // `nth(2)` and Last used is `nth(5)` now. A column added to this table moves them again.
+    // **Each mask names its column header, not its position.** The cell is found as the `td`
+    // under the `<th>` with that name, so adding or moving a column cannot slide a mask onto a
+    // stable cell and leave the random prefix or the live Last used timestamp pixel-checked,
+    // which is what happened when the Agent column went in and the indices stayed put.
+    const cellUnder = async (header: string) => {
+      const index = await card
+        .getByRole("columnheader", { name: header, exact: true })
+        .evaluate((th) => (th as HTMLTableCellElement).cellIndex);
+      return row.locator("td").nth(index);
+    };
     await expect(card).toHaveScreenshot("setup-access-tokens.png", {
-      mask: [row.locator("td").nth(2), row.locator("td").nth(5)],
+      mask: [await cellUnder("Prefix"), await cellUnder("Last used")],
     });
   });
 

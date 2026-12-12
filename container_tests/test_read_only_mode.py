@@ -25,9 +25,9 @@ from container_tests import docker_support as ds
 READY_TIMEOUT_S = 90
 HTTP_TIMEOUT_S = 30
 
-SECRET = "r3adOnlyC0ntainerTestSecret00000"
+SECRET = ds.fresh_secret()
 EMAIL = "admin@read-only-test.local"
-PASSWORD = "ContainerTest1234!"
+PASSWORD = ds.fresh_password()
 SUBSCRIBE_URL = "https://glosswork.example.com/subscribe?workspace=container"
 
 
