@@ -20,6 +20,7 @@ from http.cookies import SimpleCookie
 from typing import TYPE_CHECKING, Any
 
 import structlog
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -31,7 +32,7 @@ from glosswork.actor import (
     anonymous_actor,
     resolve_agent_label_id,
 )
-from glosswork.auth import TokenRefusedError, TokenResolver
+from glosswork.auth import TokenRefusedError, TokenResolver, bearer_token
 from glosswork.cookies import CSRF_HEADER_NAME, SAFE_METHODS, SESSION_COOKIE_NAME
 from glosswork.errors import (
     CsrfFailedError,
@@ -55,6 +56,14 @@ AGENT_LABEL_HEADER_BYTES = AGENT_LABEL_HEADER.encode()
 CONTENT_LENGTH_HEADER = b"content-length"
 MCP_PATH = "/mcp"
 API_PREFIX = "/api/"
+# Change 61. An access token issued by sign-in starts with this; ``services/oauth.py``
+# mints it. Spelled here too because this module may not import the service layer.
+OAUTH_ACCESS_TOKEN_PREFIX = "gw_oat_"
+# C3 of change 61: what an OAuth access token gets on any REST path.
+OAUTH_MCP_ONLY_MESSAGE = (
+    "This sign-in is for this workspace's MCP endpoint only. Use a personal access token "
+    "for the REST API."
+)
 
 # The two ``/api/`` routes exempt from the edge body cap, because each legitimately
 # takes more than ``GW_MAX_REQUEST_BYTES`` and enforces its own ceiling instead: the
@@ -188,6 +197,99 @@ class McpPayloadEnvelope:
         await self.app(scope, receive, send_wrapper)
 
 
+class McpOAuthChallenge:
+    """Answers ``401`` on ``/mcp`` where Claude and ChatGPT need one to start sign-in, and
+    nowhere a pasted token would notice (change 61).
+
+    Installed only when ``GW_OAUTH_ENABLED`` is true. Three cases:
+
+    - no ``Authorization`` header at all: ``401`` with ``WWW-Authenticate: Bearer
+      resource_metadata=...``, which is how both apps discover the authorization server;
+    - a ``gw_oat_`` token the resolver refuses (expired, revoked, unknown, person
+      deactivated): ``401`` with ``error="invalid_token"`` too, so the app refreshes or asks
+      the person to connect again;
+    - anything else, including a wrong or revoked ``gw_pat_``: passed through untouched, to
+      today's JSON-RPC error inside a ``200``. That is what keeps the Desktop extension's
+      promise that a wrong pasted token never opens a browser: its proxy starts OAuth only
+      on a ``401``.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        token_resolver: TokenResolver,
+        resource_metadata_url: str,
+        no_credential_message: str,
+    ) -> None:
+        self.app = app
+        self._resolver = token_resolver
+        self._resource_metadata_url = resource_metadata_url
+        self._no_credential_message = no_credential_message
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        authorization = Headers(scope=scope).get("authorization")
+        if authorization is None:
+            await self._challenge(scope, receive, send, self._no_credential_message, error=False)
+            return
+        token = bearer_token(authorization)
+        if token is not None and token.startswith(OAUTH_ACCESS_TOKEN_PREFIX):
+            try:
+                await run_in_threadpool(self._resolver.resolve, authorization)
+            except TokenRefusedError as exc:
+                await self._challenge(scope, receive, send, exc.message, error=True)
+                return
+        await self.app(scope, receive, send)
+
+    async def _challenge(
+        self, scope: Scope, receive: Receive, send: Send, message: str, *, error: bool
+    ) -> None:
+        challenge = f'Bearer resource_metadata="{self._resource_metadata_url}"'
+        if error:
+            challenge += ', error="invalid_token"'
+        response = JSONResponse(
+            {"error": "invalid_token", "error_description": message},
+            status_code=401,
+            headers={"WWW-Authenticate": challenge},
+        )
+        await response(scope, receive, send)
+
+
+# Change 61. Responses on these paths may not be framed by another site: the consent
+# screen is where a person approves an app, so a page that framed it could trick a click.
+# The ``Lax`` session cookie already keeps a framed screen signed out; this is the second
+# layer, kept to these paths so no other screen's response changes.
+FRAME_DENIED_PREFIXES = ("/api/v1/oauth/", "/workspace/connect/")
+FRAME_DENY_HEADERS = (
+    (b"content-security-policy", b"frame-ancestors 'none'"),
+    (b"x-frame-options", b"DENY"),
+)
+
+
+class FrameDenied:
+    """Adds ``frame-ancestors 'none'`` and ``X-Frame-Options: DENY`` to every response on
+    :data:`FRAME_DENIED_PREFIXES`, errors included. Installed only with OAuth on."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not str(scope.get("path", "")).startswith(
+            FRAME_DENIED_PREFIXES
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_wrapper(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                message["headers"] = [*message.get("headers", []), *FRAME_DENY_HEADERS]
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
+
+
 # The pre-authentication auth-flow routes (FR-I1): none of them can require a
 # credential, since none exists yet for login and the OIDC redirect, and
 # `/api/v1/auth/modes` is the one thing a signed-out browser must be able to ask.
@@ -213,6 +315,11 @@ class McpPayloadEnvelope:
 # operator credential in `X-Operator-Token` and must refuse a workspace `admin` PAT as it
 # refuses an anonymous caller, so the edge resolves nothing on it. The backup it streams
 # is attributed to the anonymous actor built below, the deployment's own service account.
+#
+# `/api/v1/oauth/authorize` and `/api/v1/oauth/token` (change 61) are the OAuth
+# authorization server's two public endpoints: the app calling them has no credential yet,
+# and the token endpoint is where it gets one. Neither route exists unless
+# `GW_OAUTH_ENABLED` is true.
 AUTH_PUBLIC_PATHS = frozenset(
     {
         "/api/v1/auth/login",
@@ -224,6 +331,8 @@ AUTH_PUBLIC_PATHS = frozenset(
         "/api/v1/bootstrap",
         "/api/v1/usage",
         "/api/v1/operator/backup",
+        "/api/v1/oauth/authorize",
+        "/api/v1/oauth/token",
     }
 )
 
@@ -368,6 +477,12 @@ class RequestContextMiddleware:
                 # raises ``ValidationFailedError`` here, inside this same ``try``, so it
                 # is shaped by the ``error_envelope``/``http_status_for`` path below
                 # rather than a response built by hand.
+                if identity.oauth_grant_id is not None:
+                    # Change 61. An access token issued by sign-in was issued for
+                    # ``{GW_BASE_URL}/mcp`` and reaches nothing else. One check here, where
+                    # the edge actor is built for every ``/api/`` path, so a route added
+                    # later cannot forget it (DD-15, DD-16).
+                    raise TokenRefusedError(OAUTH_MCP_ONLY_MESSAGE, reason="mcp_only")
                 agent_label_id: str | None = None
                 if identity.auth_method == "pat":
                     header_label = incoming.get(AGENT_LABEL_HEADER_BYTES, b"").decode() or None

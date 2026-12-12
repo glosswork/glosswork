@@ -47,7 +47,8 @@ export const E2E_BASE_URL = process.env.GW_E2E_BASE_URL ?? `http://localhost:${E
  * `/.well-known/openid-configuration` and `/jwks` for `PyJwkClientJwksSource`'s real discovery
  * (this is a genuine local HTTP round trip, deliberately — the "no network egress" property
  * this preserves is that nothing leaves *localhost*, not that no HTTP happens at all), and
- * implements just enough of `/v1/authorize` and `/v1/token` for one fixed identity. It does not
+ * implements just enough of an authorize and a token endpoint (at Entra's `/oauth2/v2.0/` paths,
+ * read from its discovery document) for one fixed identity. It does not
  * validate PKCE's `code_verifier` against the `code_challenge` it was sent — that is the
  * *provider's* defense against a stolen authorization code, immaterial to proving this
  * application's own OIDC client code paths work end-to-end in one browser process it controls.
@@ -302,6 +303,18 @@ export const ROUTES_CLASH_BASE_URL = `http://localhost:${ROUTES_CLASH_PORT}`;
 const routesClashCredential = prepareCredential("-routes-clash");
 export const ROUTES_CLASH_DATA_DIR = routesClashCredential.dataDir;
 export const ROUTES_CLASH_AUTH_HEADER = { Authorization: `Bearer ${routesClashCredential.token}` };
+
+/**
+ * Connecting Claude by sign-in (change 61) runs against its own hosted-workspace server, with
+ * `GW_OAUTH_ENABLED` on, emailed codes through the shared fake relay, and its own first
+ * administrator. Its own server and address because the emailed-code server's administrator is
+ * signed in by `email-code.spec.ts` in a parallel worker: two specs asking one address for codes
+ * at once each read the other's code. The relay's record is shared, so the address must differ.
+ */
+export const OAUTH_PORT = 8939;
+export const OAUTH_BASE_URL = `http://localhost:${OAUTH_PORT}`;
+export const OAUTH_DATA_DIR = prepareBareDataDir("oauth");
+export const OAUTH_ADMIN_EMAIL = "e2e-oauth-admin@example.com";
 
 /**
  * Drives the real `/login` screen with an arbitrary local account's credentials, and waits for

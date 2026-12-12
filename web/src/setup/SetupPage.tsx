@@ -15,9 +15,13 @@
  * after `AccessTokensPanel`: a service account has no browser session to change a password from,
  * and a `user` gets the card whatever their `auth_provider` -- the card itself is what turns an
  * OIDC principal into a sentence instead of a form.
+ *
+ * **`ConnectedAppsPanel`** (change 61) renders for a `user` only, and only where the workspace
+ * offers sign-in connections; elsewhere it renders nothing.
  */
 import { useAuth } from "../auth/useAuth";
 import { AccessTokensPanel } from "./AccessTokensPanel";
+import { ConnectedAppsPanel } from "./ConnectedAppsPanel";
 import { ExportPanel } from "./ExportPanel";
 import { PasswordPanel } from "./PasswordPanel";
 import { SearchIndexPanel } from "./SearchIndexPanel";
@@ -30,6 +34,7 @@ export function SetupPage() {
     <div className="max-w-5xl space-y-4">
       <h1 className="font-display text-2xl font-semibold text-ink">Setup</h1>
       <AccessTokensPanel />
+      {principal?.type === "user" && <ConnectedAppsPanel isAdmin={isAdmin} />}
       {principal?.type === "user" && <PasswordPanel />}
       {isAdmin && <SearchIndexPanel />}
       {isAdmin && <ExportPanel />}

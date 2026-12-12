@@ -48,6 +48,16 @@ belonging to a deactivated principal, is refused before dispatch with a JSON-RPC
 error naming the problem. If your first call fails this way, the fix is a valid token, not a
 retry.
 
+**Claude (claude.ai) and ChatGPT can connect by sign-in instead,** where the workspace has
+`GW_OAUTH_ENABLED` on (`docs/DEPLOYMENT.md` section 5b). The connector is added with only the
+`/mcp` address; each person clicks Connect, signs in to the workspace and approves, and the app
+then calls as that person, with their role and grants, under the agent label `claude` or
+`chatgpt` unless a call names its own. There, a call with **no** `Authorization` header gets
+`401` with `WWW-Authenticate: Bearer resource_metadata="..."`, which is what starts the sign-in,
+and so does a sign-in token that was disconnected or has expired. A wrong pasted `gw_pat_` still
+gets the JSON-RPC error above. A sign-in token works on `/mcp` only; every `/api/` path refuses
+it. To move a team off one shared token, see that section.
+
 Optionally, set a default agent label for the whole connection:
 
 ```

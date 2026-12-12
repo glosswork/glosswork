@@ -201,6 +201,11 @@ export function resetIdentityStores(): void {
 
 export const identityHandlers = [
   http.get("/api/v1/auth/modes", () => HttpResponse.json(stores.modes)),
+  // A workspace without GW_OAUTH_ENABLED: the route does not exist, so the Connected apps
+  // card renders nothing (change 61). `ConnectedAppsPanel.test.tsx` covers it switched on.
+  http.get("/api/v1/oauth/grants", () =>
+    HttpResponse.json({ detail: "Not Found" }, { status: 404 }),
+  ),
   http.get("/api/v1/invites", () => {
     stores.requests.push("/invites");
     return HttpResponse.json({ invites: stores.invites });

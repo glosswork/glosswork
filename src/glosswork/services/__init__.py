@@ -25,6 +25,7 @@ from glosswork.repositories.sqlite import (
     SqliteCommentRepository,
     SqliteGrantRepository,
     SqliteInviteRepository,
+    SqliteOAuthRepository,
     SqlitePrincipalRepository,
     SqliteRecordAttachmentRepository,
     SqliteRecordRepository,
@@ -48,6 +49,7 @@ from glosswork.services.csv import CsvService
 from glosswork.services.embedding import EmbeddingProvider, build_deferred_provider
 from glosswork.services.export import ExportService
 from glosswork.services.invites import InviteService
+from glosswork.services.oauth import OAuthService
 from glosswork.services.oidc import (
     JwksSource,
     OidcVerifier,
@@ -99,6 +101,9 @@ class ServiceBundle:
     usage: UsageService
     invites: InviteService
     sign_in_codes: SignInCodeService
+    # Change 61: the workspace as its own OAuth authorization server for ``/mcp``. Always
+    # built; its routes exist only when GW_OAUTH_ENABLED is true.
+    oauth: OAuthService
     # The email relay's client (change 9): ``None`` unless GW_RELAY_URL and
     # GW_RELAY_TOKEN are both set, which is what keeps a workspace without them exactly
     # as it was. It is the only sender in the product.
@@ -144,6 +149,7 @@ def build_services(
     saved_view_repo = SqliteSavedViewRepository()
     principal_repo = SqlitePrincipalRepository()
     token_repo = SqliteAccessTokenRepository()
+    oauth_repo = SqliteOAuthRepository()
     session_repo = SqliteSessionRepository()
     search_repo = SqliteSearchRepository()
     backup_repo = SqliteBackupRepository()
@@ -242,7 +248,7 @@ def build_services(
     audit = AuditService(db, audit_repo, schema_repo, record_repo, access)
     passwords = PasswordService(settings)
     principals = PrincipalService(
-        db, principal_repo, token_repo, audit_repo, passwords, session_repo
+        db, principal_repo, token_repo, audit_repo, passwords, session_repo, oauth_repo
     )
     oidc = OidcVerifier(settings, jwks_source or PyJwkClientJwksSource(settings.oidc_issuer or ""))
     authn = AuthService(settings, principals, oidc)
@@ -302,6 +308,7 @@ def build_services(
     sign_in_codes = SignInCodeService(
         db, SqliteSignInCodeRepository(), principal_repo, invites, relay, code_key
     )
+    oauth = OAuthService(db, settings, oauth_repo, token_repo, principal_repo, audit_repo, tokens)
     return ServiceBundle(
         access=access,
         schema=schema,
@@ -328,6 +335,7 @@ def build_services(
         usage=usage,
         invites=invites,
         sign_in_codes=sign_in_codes,
+        oauth=oauth,
         relay=relay,
         embedding_provider=embedding_provider,
         passwords=passwords,

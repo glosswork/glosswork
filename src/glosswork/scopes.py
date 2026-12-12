@@ -98,6 +98,10 @@ CAPABILITY_CREDENTIAL_STATE = "gw_capability_credential_id"
 #   route's reason exactly: a workspace ``admin`` PAT must not open it. Its check is a
 #   tagged route dependency (``OPERATOR_CREDENTIAL_ATTRIBUTE``), because it streams and a
 #   refusal has to be raised before the response starts.
+# - /.well-known/oauth-protected-resource[/mcp], /.well-known/oauth-authorization-server,
+#   /api/v1/oauth/authorize, /api/v1/oauth/token (change 61): the OAuth metadata and the
+#   two endpoints an app uses to get a credential, which by design it does not have yet.
+#   None exists unless ``GW_OAUTH_ENABLED`` is true.
 SCOPE_EXEMPT_PATHS: frozenset[str] = frozenset(
     {
         "/healthz",
@@ -116,6 +120,11 @@ SCOPE_EXEMPT_PATHS: frozenset[str] = frozenset(
         "/api/v1/bootstrap",
         "/api/v1/usage",
         "/api/v1/operator/backup",
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-protected-resource/mcp",
+        "/.well-known/oauth-authorization-server",
+        "/api/v1/oauth/authorize",
+        "/api/v1/oauth/token",
     }
 )
 

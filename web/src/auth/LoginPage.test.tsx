@@ -419,3 +419,78 @@ describe("LoginPage", () => {
     });
   });
 });
+
+describe("LoginPage reached from a consent screen (change 61, C6)", () => {
+  function ConsentApp() {
+    return (
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
+        <Route
+          path="/workspace/connect/:requestId"
+          element={
+            <RequireAuth>
+              <ProtectedPage />
+            </RequireAuth>
+          }
+        />
+      </Routes>
+    );
+  }
+
+  it("names the app and says only invited people can connect", async () => {
+    renderWithProviders(<ConsentApp />, {
+      route: "/workspace/connect/abc?app=claude",
+      principal: null,
+    });
+    const line = await screen.findByTestId("login-connecting");
+    expect(line).toHaveTextContent(
+      "You are signing in to connect Claude. Only people this workspace has invited can connect.",
+    );
+    expect(line).not.toHaveTextContent("If no code arrives");
+  });
+
+  it("adds the invitation sentence on an emailed-code workspace", async () => {
+    modes = { standalone: false, oidc: false, email_code: true };
+    renderWithProviders(<ConsentApp />, {
+      route: "/workspace/connect/abc?app=chatgpt",
+      principal: null,
+    });
+    expect(await screen.findByTestId("login-connecting")).toHaveTextContent(
+      "You are signing in to connect ChatGPT. Only people this workspace has invited can connect. If no code arrives, ask a workspace administrator to invite this address.",
+    );
+  });
+
+  it("says nothing of the kind when reached from anywhere else", async () => {
+    renderWithProviders(<TestApp />, { route: "/protected", principal: null });
+    await screen.findByTestId("login-submit");
+    expect(screen.queryByTestId("login-connecting")).not.toBeInTheDocument();
+  });
+
+  it("passes the consent screen's path to the OIDC start", async () => {
+    modes = { standalone: false, oidc: true, email_code: false };
+    renderWithProviders(<ConsentApp />, {
+      route: "/workspace/connect/abc_1?app=claude",
+      principal: null,
+    });
+    const button = await screen.findByTestId("login-oidc");
+    // Swapped only once the page has rendered: the fetches before it resolve against it.
+    const original = window.location;
+    const assigned: string[] = [];
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        set href(url: string) {
+          assigned.push(url);
+        },
+      },
+    });
+    try {
+      fireEvent.click(button);
+      expect(assigned).toEqual([
+        "/api/v1/auth/oidc/start?return_to=%2Fworkspace%2Fconnect%2Fabc_1",
+      ]);
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: original });
+    }
+  });
+});

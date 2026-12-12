@@ -187,6 +187,19 @@ class Settings(BaseSettings):
     # POST, and short enough that a ticket recovered from a log later is already dead.
     # Lengthening it widens exactly that window and nothing else.
     upload_ticket_ttl_seconds: int = 300
+    # Change 61. On, the workspace is its own OAuth authorization server for ``/mcp``, so
+    # Claude and ChatGPT connect each person by sign-in. Off (the default), none of its
+    # routes exists and ``/mcp`` answers exactly as before. Hosted workspaces have it on;
+    # on self-host it is the operator's choice (Q93), and it needs the workspace reachable
+    # over public HTTPS. Requires ``GW_BASE_URL`` (``_check_oauth``).
+    oauth_enabled: bool = False
+    # How long an access token issued by sign-in lives. An hour, so a disconnect or a
+    # deactivation that some path missed still ends within the hour; the app refreshes.
+    oauth_access_token_seconds: int = 3600
+    # How long a refresh token lives from its own issue. Each refresh issues a new one, so
+    # a connection in use never lapses; one unused this long asks the person to connect
+    # again.
+    oauth_refresh_token_days: int = 30
     log_level: Literal["debug", "info", "warning", "error", "critical"] = "info"
     # Argon2id cost parameters (FR-I1). Exposed because the memory cost is a real
     # working-set consideration in a memory-capped container: each concurrent hash holds
@@ -387,6 +400,8 @@ class Settings(BaseSettings):
     @field_validator(
         "max_request_bytes",
         "upload_ticket_ttl_seconds",
+        "oauth_access_token_seconds",
+        "oauth_refresh_token_days",
         "max_csv_import_bytes",
         "max_csv_import_rows",
         "max_csv_export_rows",
@@ -566,6 +581,7 @@ def load_settings() -> Settings:
         )
 
     _check_relay(settings)
+    check_oauth(settings)
     _check_tls(settings)
     _check_operator_backup(settings)
     return settings
@@ -658,6 +674,28 @@ def _check_operator_backup(settings: Settings) -> None:
             "GW_RELAY_TOKEN and GW_OPERATOR_TOKEN: must differ when GW_OPERATOR_BACKUP is "
             "on. The relay token protects stored sign-in codes from whoever holds a "
             "backup, and the operator token takes one. Generate a separate value for each."
+        )
+
+
+def check_oauth(settings: Settings) -> None:
+    """Refuse sign-in for apps without an address apps can reach (change 61).
+
+    The metadata Claude and ChatGPT read names this workspace's issuer and endpoints, and
+    an access token is issued for ``{GW_BASE_URL}/mcp``, so the setting is required. It
+    must be ``https``: plain ``http`` is accepted only on a loopback host, which no outside
+    app can reach anyway, so the test suites can run the flow on their own machine. Also
+    called by ``create_app``, so a ``Settings`` built in code cannot skip it.
+    """
+    if not settings.oauth_enabled:
+        return
+    parsed = urlparse(settings.base_url or "")
+    host = parsed.hostname or ""
+    safe = parsed.scheme == "https" or (parsed.scheme == "http" and host in RELAY_LOOPBACK_HOSTS)
+    if not settings.base_url or not safe or not host or parsed.query or parsed.fragment:
+        raise ConfigError(
+            "GW_BASE_URL: required, as an https address such as https://tracker.example.com, "
+            "when GW_OAUTH_ENABLED is true. Claude and ChatGPT reach the workspace there. "
+            "Plain http is accepted only for a loopback host (127.0.0.1, ::1 or localhost)."
         )
 
 

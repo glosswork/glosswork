@@ -34,8 +34,16 @@ for (const [name, value] of Object.entries({
 const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: "jwk" }), kid: KID, alg: "RS256", use: "sig" };
 
-// One authorization code per `/v1/authorize` redirect, consumed exactly once by
-// `/v1/token` — enough to catch a client that skips the exchange or replays a code,
+// The endpoints sit where Microsoft Entra ID puts them, under `/oauth2/v2.0/`, and not
+// where Okta does (`{issuer}/v1/...`). The app reads them from the discovery document
+// below (change 61), so the e2e OIDC scenario passes only if it does: before that change
+// the app appended Okta's `/v1/` suffixes to the issuer. Okta's layout stays covered by
+// `tests/test_oidc_flow.py`.
+const AUTHORIZE_PATH = "/oauth2/v2.0/authorize";
+const TOKEN_PATH = "/oauth2/v2.0/token";
+
+// One authorization code per authorize redirect, consumed exactly once by the token
+// endpoint — enough to catch a client that skips the exchange or replays a code,
 // without reimplementing PKCE verification (see the module doc comment above).
 const issuedCodes = new Set();
 
@@ -78,8 +86,8 @@ const server = http.createServer(async (req, res) => {
     res.end(
       JSON.stringify({
         issuer: ISSUER,
-        authorization_endpoint: `${ISSUER}/v1/authorize`,
-        token_endpoint: `${ISSUER}/v1/token`,
+        authorization_endpoint: `${ISSUER}${AUTHORIZE_PATH}`,
+        token_endpoint: `${ISSUER}${TOKEN_PATH}`,
         jwks_uri: `${ISSUER}/jwks`,
       }),
     );
@@ -92,7 +100,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "GET" && url.pathname === "/v1/authorize") {
+  if (req.method === "GET" && url.pathname === AUTHORIZE_PATH) {
     const redirectUri = url.searchParams.get("redirect_uri");
     const state = url.searchParams.get("state");
     if (!redirectUri) {
@@ -112,7 +120,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "POST" && url.pathname === "/v1/token") {
+  if (req.method === "POST" && url.pathname === TOKEN_PATH) {
     const body = new URLSearchParams(await readBody(req));
     const code = body.get("code");
     if (!code || !issuedCodes.has(code)) {

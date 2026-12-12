@@ -115,7 +115,11 @@ export function changeOwnPassword(
 }
 
 /** Navigates the whole browser to the OIDC authorization redirect (FR-I1). Not a fetch call:
- * the provider's login page and the callback's own redirect are outside this SPA's router. */
-export function startOidcLogin(): void {
-  window.location.href = "/api/v1/auth/oidc/start";
+ * the provider's login page and the callback's own redirect are outside this SPA's router.
+ *
+ * `returnTo` is a consent screen's path (change 61). The server accepts only that shape, and
+ * only with `GW_OAUTH_ENABLED` on, and returns there after sign-in instead of to `/`. */
+export function startOidcLogin(returnTo?: string): void {
+  const query = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : "";
+  window.location.href = `/api/v1/auth/oidc/start${query}`;
 }

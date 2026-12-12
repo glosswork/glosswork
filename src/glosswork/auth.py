@@ -112,6 +112,11 @@ class TokenIdentity:
     # the per-call ``agent`` parameter and the ``X-Agent-Label`` header. A session
     # identity leaves it ``None``: a cookie carries no token, so there is nothing to read.
     agent_label: str | None = None
+    # Change 61. The OAuth grant an access token was issued under, read off the same row.
+    # Set, the credential reaches ``/mcp`` only: ``RequestContextMiddleware`` refuses it on
+    # every ``/api/`` path, so a leaked one cannot mint a personal access token that a
+    # disconnect would not reach.
+    oauth_grant_id: str | None = None
 
 
 class TokenResolver(Protocol):
@@ -239,6 +244,7 @@ class PatTokenResolver:
             capability=row.capability,
             credential_id=row.id,
             agent_label=row.agent_label,
+            oauth_grant_id=row.oauth_grant_id,
         )
 
 

@@ -535,6 +535,28 @@ def _oidc_settings(tmp_path: Path) -> Settings:
     )
 
 
+def _discovering(handler: Any = None) -> httpx2.Client:
+    """An OIDC client whose transport also serves Okta's discovery document, which the flow
+    reads its endpoints from since change 61. Every other request goes to ``handler``."""
+
+    def routed(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/.well-known/openid-configuration"):
+            return httpx2.Response(
+                200,
+                json={
+                    "issuer": ISSUER,
+                    "authorization_endpoint": f"{ISSUER}/v1/authorize",
+                    "token_endpoint": f"{ISSUER}/v1/token",
+                },
+            )
+        if handler is None:  # pragma: no cover - a test that expects no other call
+            raise AssertionError(f"unexpected request to {request.url}")
+        result: httpx2.Response = handler(request)
+        return result
+
+    return httpx2.Client(transport=httpx2.MockTransport(routed))
+
+
 def _id_token(private: Any, **overrides: Any) -> str:
     import jwt
 
@@ -555,7 +577,8 @@ def _id_token(private: Any, **overrides: Any) -> str:
 
 def test_oidc_start_sets_the_transaction_cookie_and_redirects(tmp_path: Path) -> None:
     settings = _oidc_settings(tmp_path)
-    with TestClient(create_app(settings), follow_redirects=False) as client:
+    app = create_app(settings, oidc_http_client=_discovering())
+    with TestClient(app, follow_redirects=False) as client:
         response = client.get("/api/v1/auth/oidc/start")
     assert response.status_code == 302
     assert response.headers["location"].startswith(f"{ISSUER}/v1/authorize?")
@@ -578,7 +601,7 @@ def test_oidc_callback_completes_login_with_no_network_egress(
         calls.append(str(request.url))
         return httpx2.Response(200, json={"id_token": _id_token(private)})
 
-    http_client = httpx2.Client(transport=httpx2.MockTransport(handler))
+    http_client = _discovering(handler)
     app = create_app(settings, jwks_source=jwks_source, oidc_http_client=http_client)
 
     with TestClient(app, follow_redirects=False) as client:
@@ -615,7 +638,7 @@ def test_oidc_callback_refuses_a_mismatched_state_before_exchanging_the_code(
     def handler(request: httpx2.Request) -> httpx2.Response:  # pragma: no cover
         raise AssertionError("the token endpoint must not be reached")
 
-    http_client = httpx2.Client(transport=httpx2.MockTransport(handler))
+    http_client = _discovering(handler)
     app = create_app(settings, jwks_source=jwks_source, oidc_http_client=http_client)
 
     with TestClient(app, follow_redirects=False) as client:
@@ -634,3 +657,71 @@ def test_oidc_callback_refuses_a_missing_state(tmp_path: Path) -> None:
     with TestClient(create_app(settings), follow_redirects=False) as client:
         response = client.get("/api/v1/auth/oidc/callback", params={"code": "the-code"})
     assert response.status_code == 401
+
+
+# ------------------------------------------------- OIDC returns to a consent screen (61)
+
+
+def _oauth_oidc_app(tmp_path: Path, private: Any, jwk: dict[str, Any]) -> FastAPI:
+    settings = _oidc_settings(tmp_path).model_copy(update={"oauth_enabled": True})
+    jwks_source = StaticJwksSource({KID: __import__("jwt").PyJWK.from_dict(jwk)})
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"id_token": _id_token(private)})
+
+    return create_app(settings, jwks_source=jwks_source, oidc_http_client=_discovering(handler))
+
+
+def _callback(client: TestClient, start: Any) -> Any:
+    tx_value = _set_cookie(start, "gw_oidc_tx").split(";")[0].split("=", 1)[1]
+    state = tx_value.split(":", 1)[0]
+    return client.get("/api/v1/auth/oidc/callback", params={"code": "c", "state": state})
+
+
+def test_an_oidc_sign_in_from_a_consent_screen_returns_to_it(
+    tmp_path: Path, oidc_keypair: Any
+) -> None:
+    private, jwk = oidc_keypair
+    app = _oauth_oidc_app(tmp_path, private, jwk)
+    with TestClient(app, follow_redirects=False) as client:
+        start = client.get(
+            "/api/v1/auth/oidc/start", params={"return_to": "/workspace/connect/abc_DEF-1"}
+        )
+        callback = _callback(client, start)
+    assert callback.status_code == 302
+    assert callback.headers["location"] == "/workspace/connect/abc_DEF-1"
+
+
+@pytest.mark.parametrize(
+    "return_to",
+    [
+        "https://evil.example.com/workspace/connect/abc",
+        "//evil.example.com/workspace/connect/abc",
+        "/workspace/setup",
+        "/workspace/connect/abc/../../setup",
+        "/workspace/connect/",
+    ],
+)
+def test_any_other_return_path_is_ignored(
+    tmp_path: Path, oidc_keypair: Any, return_to: str
+) -> None:
+    private, jwk = oidc_keypair
+    app = _oauth_oidc_app(tmp_path, private, jwk)
+    with TestClient(app, follow_redirects=False) as client:
+        start = client.get("/api/v1/auth/oidc/start", params={"return_to": return_to})
+        callback = _callback(client, start)
+    assert callback.headers["location"] == "/"
+
+
+def test_a_return_path_planted_in_the_cookie_is_checked_again_at_the_callback(
+    tmp_path: Path, oidc_keypair: Any
+) -> None:
+    private, jwk = oidc_keypair
+    app = _oauth_oidc_app(tmp_path, private, jwk)
+    with TestClient(app, follow_redirects=False) as client:
+        start = client.get("/api/v1/auth/oidc/start")
+        tx_value = _set_cookie(start, "gw_oidc_tx").split(";")[0].split("=", 1)[1]
+        state = tx_value.split(":", 1)[0]
+        client.cookies.set("gw_oidc_tx", f"{tx_value}:..%2F..%2Fsetup", path="/api/v1/auth/oidc")
+        callback = client.get("/api/v1/auth/oidc/callback", params={"code": "c", "state": state})
+    assert callback.headers["location"] == "/"

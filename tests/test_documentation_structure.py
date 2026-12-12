@@ -87,8 +87,12 @@ def test_the_prd_is_the_durable_specification_and_stays_small() -> None:
     Raised from 624 to 626 for FR-P12, two lines: a hosted workspace that shows the time
     left on its trial, and says when it ended, is a new user-facing requirement, and the
     document had no line to spare for one.
+
+    Raised from 626 to 632 for FR-I20 and FR-I21, six lines: connecting Claude and
+    ChatGPT by sign-in, and the Connected apps list, are new user-facing requirements
+    (change 61).
     """
-    assert len(PRD.read_text().splitlines()) < 626
+    assert len(PRD.read_text().splitlines()) < 632
 
 
 def test_no_citation_points_at_a_prd_section_that_no_longer_exists() -> None:

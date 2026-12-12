@@ -10,6 +10,13 @@ regex = '''\bgw_(?:pat|upl)_[A-Za-z0-9_-]{32}'''
 entropy = 3.0
 keywords = ["gw_pat_", "gw_upl_"]
 
+[[rules]]
+id = "glosswork-oauth-token"
+description = "A Glosswork sign-in access token (gw_oat_) or refresh token (gw_ort_), issued to Claude or ChatGPT (change 61)"
+regex = '''\bgw_(?:oat|ort)_[A-Za-z0-9_-]{32}'''
+entropy = 3.0
+keywords = ["gw_oat_", "gw_ort_"]
+
 [[allowlists]]
 description = "The bootstrap handoff tests' fixed SESSION_SECRET fixture, which is not a credential anywhere"
 condition = "AND"

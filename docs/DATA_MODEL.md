@@ -116,8 +116,11 @@ CREATE TABLE access_tokens (
   capability_data TEXT,   -- JSON: the bound {"filename", "content_type"}
   consumed_at     TEXT,   -- stamped inside the transaction that spends the ticket
   -- migration 10 (DD-17): the label this token was minted for.
-  agent_label     TEXT    -- null on a token minted without one, which behaves as before
+  agent_label     TEXT,   -- null on a token minted without one, which behaves as before
+  -- migration 14 (DD-52): set on an access token issued to Claude or ChatGPT by sign-in.
+  oauth_grant_id  TEXT REFERENCES oauth_grants(id)
 );
+CREATE INDEX ix_access_tokens_oauth_grant ON access_tokens(oauth_grant_id);
 ```
 
 The plaintext token is shown once at creation and never stored. Format: `gw_pat_<32 random chars>`.
@@ -166,6 +169,75 @@ the row already fetched by `token_hash`, which is `UNIQUE`. Migrations 4 and 8
 are deliberately not amended in place (DD-6). An upload ticket does **not** inherit the label of
 the token that minted it: `attachments` carries no label column at all, so the only attribution a
 ticket could add is on its audit event, which the call that minted the ticket already labeled.
+
+### oauth_grants, oauth_refresh_tokens, oauth_codes and oauth_requests
+
+Sign-in connections for Claude and ChatGPT (FR-I20, FR-I21, DD-52), migration 14. A **grant** is
+one person's connection of one app: what Connected apps lists and what Disconnect revokes. It is
+written when the person clicks Connect on the consent screen.
+
+```sql
+CREATE TABLE oauth_grants (
+  id              TEXT PRIMARY KEY,
+  principal_id    TEXT NOT NULL REFERENCES principals(id),
+  client_id       TEXT NOT NULL,          -- one of the two pinned client document URLs
+  agent_label     TEXT NOT NULL,          -- 'claude' | 'chatgpt'
+  resource        TEXT NOT NULL,          -- '{GW_BASE_URL}/mcp'
+  created_at      TEXT NOT NULL,
+  last_used_at    TEXT,                   -- touched when a token pair is issued
+  revoked_at      TEXT,
+  revoked_reason  TEXT
+);
+CREATE TABLE oauth_refresh_tokens (
+  token_hash  TEXT PRIMARY KEY,           -- sha256 of 'gw_ort_<43 chars>'
+  grant_id    TEXT NOT NULL REFERENCES oauth_grants(id),
+  issued_at   TEXT NOT NULL,
+  expires_at  TEXT NOT NULL,              -- GW_OAUTH_REFRESH_TOKEN_DAYS
+  rotated_at  TEXT                        -- set by a conditional UPDATE on first use
+);
+CREATE TABLE oauth_codes (
+  code_hash       TEXT PRIMARY KEY,       -- sha256; the code lives 60 seconds
+  grant_id        TEXT NOT NULL REFERENCES oauth_grants(id),
+  principal_id    TEXT NOT NULL REFERENCES principals(id),
+  client_id       TEXT NOT NULL,
+  redirect_uri    TEXT NOT NULL,
+  code_challenge  TEXT NOT NULL,          -- PKCE S256
+  resource        TEXT NOT NULL,
+  expires_at      TEXT NOT NULL,
+  used_at         TEXT                    -- set by a conditional UPDATE; a second use revokes
+);
+CREATE TABLE oauth_requests (
+  id              TEXT PRIMARY KEY,       -- 32 random bytes, in the consent screen's address
+  binder_hash     TEXT NOT NULL,          -- sha256 of the opening browser's gw_oauth_req cookie
+  client_id       TEXT NOT NULL,
+  redirect_uri    TEXT NOT NULL,
+  code_challenge  TEXT NOT NULL,
+  resource        TEXT NOT NULL,
+  state           TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  expires_at      TEXT NOT NULL,          -- ten minutes
+  decided_at      TEXT                    -- set by a conditional UPDATE; decided once
+);
+```
+
+**An access token issued by sign-in is an ordinary `access_tokens` row** (`gw_oat_<43 chars>`,
+one hour by default) whose `oauth_grant_id` names its grant, so the one resolver verifies it
+(DD-8) and everything that revokes a person's tokens reaches it. Its `scope` is the person's
+`role_scope` at the moment it was issued, and its `agent_label` is the grant's. These rows are
+excluded from `list_tokens`, and the edge refuses them on every `/api/` path.
+
+**A refresh token rotates, with a 60-second grace.** Each use writes a new row and stamps
+`rotated_at` on the old one. The same token used again within 60 seconds of its rotation gets a
+working pair of its own, because Claude refreshes on its own clock and on a `401` and a retry
+after a lost answer is ordinary; used again later, it revokes the grant. A reused code revokes
+its grant too. **Every path that revokes all of a person's access tokens revokes all of their
+grants in the same transaction**: Disconnect, deactivation, and a password set by the person or
+by an administrator. A role change needs nothing new: lowering a role revokes the person's
+higher-scoped tokens as it always did, and the next refresh mints at the new scope.
+
+Expired requests and codes, and refresh tokens that are expired or belong to a revoked grant, are
+deleted whenever a new request is stored. No row holds a secret: codes, refresh tokens and
+binders are stored as sha256 only.
 
 ### sessions
 

@@ -55,3 +55,13 @@ def source_ip(request: Request) -> str:
     than open.
     """
     return request.client.host if request.client else "unknown"
+
+
+async def raw_body(request: Request) -> bytes:
+    """The request body as bytes, for the one endpoint whose body is neither JSON nor a
+    file: the OAuth token endpoint, which RFC 6749 makes form-encoded (change 61).
+
+    A dependency rather than an ``await`` in the handler, so the handler stays a plain
+    ``def`` (DD-5) and the synchronous service call runs in the threadpool. Reading the
+    body is the only thing awaited here."""
+    return await request.body()

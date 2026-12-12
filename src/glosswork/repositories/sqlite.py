@@ -33,6 +33,10 @@ from glosswork.repositories.models import (
     InviteRow,
     KeywordHit,
     LinkRow,
+    OAuthCodeRow,
+    OAuthGrantRow,
+    OAuthRefreshTokenRow,
+    OAuthRequestRow,
     ObjectType,
     PrincipalRow,
     Proposal,
@@ -1744,10 +1748,10 @@ class SqliteAccessTokenRepository:
             text(
                 "INSERT INTO access_tokens (id, principal_id, name, token_hash, token_prefix, "
                 "scope, expires_at, last_used_at, revoked_at, created_at, created_by, "
-                "capability, capability_data, consumed_at, agent_label) VALUES "
+                "capability, capability_data, consumed_at, agent_label, oauth_grant_id) VALUES "
                 "(:id, :principal_id, :name, :token_hash, :token_prefix, :scope, :expires_at, "
                 ":last_used_at, :revoked_at, :created_at, :created_by, :capability, "
-                ":capability_data, :consumed_at, :agent_label)"
+                ":capability_data, :consumed_at, :agent_label, :oauth_grant_id)"
             ),
             {
                 "id": row.id,
@@ -1765,6 +1769,7 @@ class SqliteAccessTokenRepository:
                 "capability_data": row.capability_data,
                 "consumed_at": row.consumed_at,
                 "agent_label": row.agent_label,
+                "oauth_grant_id": row.oauth_grant_id,
             },
         )
 
@@ -1775,6 +1780,31 @@ class SqliteAccessTokenRepository:
         params: dict[str, Any] = dict(changes)
         params["id"] = token_id
         conn.execute(text(f"UPDATE access_tokens SET {assignments} WHERE id = :id"), params)
+
+    def list_live_for_grant(
+        self, conn: Connection, grant_id: str, now: str
+    ) -> list[AccessTokenRow]:
+        """Unrevoked, unexpired access tokens minted under one OAuth grant (change 61)."""
+        rows = conn.execute(
+            text(
+                "SELECT * FROM access_tokens WHERE oauth_grant_id = :gid AND revoked_at IS NULL "
+                "AND (expires_at IS NULL OR expires_at > :now) ORDER BY created_at, id"
+            ),
+            {"gid": grant_id, "now": now},
+        ).mappings()
+        return [self._token(dict(r)) for r in rows]
+
+    def delete_expired_oauth_tokens(self, conn: Connection, now: str) -> int:
+        """Drop OAuth access tokens past their hour, and revoked ones. A token a person
+        made is never touched: ``oauth_grant_id IS NOT NULL`` is what makes this safe."""
+        result = conn.execute(
+            text(
+                "DELETE FROM access_tokens WHERE oauth_grant_id IS NOT NULL AND "
+                "(revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at <= :now))"
+            ),
+            {"now": now},
+        )
+        return int(result.rowcount or 0)
 
     def list_for_principal(self, conn: Connection, principal_id: str) -> list[AccessTokenRow]:
         """Every ordinary token for one principal.
@@ -1789,7 +1819,7 @@ class SqliteAccessTokenRepository:
         rows = conn.execute(
             text(
                 "SELECT * FROM access_tokens WHERE principal_id = :pid "
-                "AND capability IS NULL ORDER BY created_at, id"
+                "AND capability IS NULL AND oauth_grant_id IS NULL ORDER BY created_at, id"
             ),
             {"pid": principal_id},
         ).mappings()
@@ -1888,6 +1918,220 @@ class SqliteAccessTokenRepository:
             capability_data=row["capability_data"],
             consumed_at=row["consumed_at"],
             agent_label=row["agent_label"],
+            oauth_grant_id=row["oauth_grant_id"],
+        )
+
+
+class SqliteOAuthRepository:
+    """The four OAuth tables (docs/DATA_MODEL.md section 2, change 61). Every spend of a
+    single-use thing is a conditional ``UPDATE`` whose row count the caller reads, so two
+    concurrent requests cannot both win."""
+
+    # ------------------------------------------------------------------ requests
+
+    def insert_request(self, conn: Connection, row: OAuthRequestRow) -> None:
+        conn.execute(
+            text(
+                "INSERT INTO oauth_requests (id, binder_hash, client_id, redirect_uri, "
+                "code_challenge, resource, state, created_at, expires_at, decided_at) VALUES "
+                "(:id, :binder_hash, :client_id, :redirect_uri, :code_challenge, :resource, "
+                ":state, :created_at, :expires_at, :decided_at)"
+            ),
+            {
+                "id": row.id,
+                "binder_hash": row.binder_hash,
+                "client_id": row.client_id,
+                "redirect_uri": row.redirect_uri,
+                "code_challenge": row.code_challenge,
+                "resource": row.resource,
+                "state": row.state,
+                "created_at": row.created_at,
+                "expires_at": row.expires_at,
+                "decided_at": row.decided_at,
+            },
+        )
+
+    def get_request(self, conn: Connection, request_id: str) -> OAuthRequestRow | None:
+        row = (
+            conn.execute(text("SELECT * FROM oauth_requests WHERE id = :id"), {"id": request_id})
+            .mappings()
+            .first()
+        )
+        return None if row is None else OAuthRequestRow(**dict(row))
+
+    def count_live_requests(self, conn: Connection, now: str) -> int:
+        count = conn.execute(
+            text(
+                "SELECT COUNT(*) FROM oauth_requests WHERE decided_at IS NULL AND expires_at > :now"
+            ),
+            {"now": now},
+        ).scalar_one()
+        return int(count)
+
+    def decide_request(self, conn: Connection, request_id: str, now: str) -> int:
+        result = conn.execute(
+            text(
+                "UPDATE oauth_requests SET decided_at = :now WHERE id = :id "
+                "AND decided_at IS NULL AND expires_at > :now"
+            ),
+            {"id": request_id, "now": now},
+        )
+        return int(result.rowcount or 0)
+
+    # --------------------------------------------------------------------- codes
+
+    def insert_code(self, conn: Connection, row: OAuthCodeRow) -> None:
+        conn.execute(
+            text(
+                "INSERT INTO oauth_codes (code_hash, grant_id, principal_id, client_id, "
+                "redirect_uri, code_challenge, resource, expires_at, used_at) VALUES "
+                "(:code_hash, :grant_id, :principal_id, :client_id, :redirect_uri, "
+                ":code_challenge, :resource, :expires_at, :used_at)"
+            ),
+            {
+                "code_hash": row.code_hash,
+                "grant_id": row.grant_id,
+                "principal_id": row.principal_id,
+                "client_id": row.client_id,
+                "redirect_uri": row.redirect_uri,
+                "code_challenge": row.code_challenge,
+                "resource": row.resource,
+                "expires_at": row.expires_at,
+                "used_at": row.used_at,
+            },
+        )
+
+    def get_code(self, conn: Connection, code_hash: str) -> OAuthCodeRow | None:
+        row = (
+            conn.execute(text("SELECT * FROM oauth_codes WHERE code_hash = :h"), {"h": code_hash})
+            .mappings()
+            .first()
+        )
+        return None if row is None else OAuthCodeRow(**dict(row))
+
+    def spend_code(self, conn: Connection, code_hash: str, now: str) -> int:
+        result = conn.execute(
+            text("UPDATE oauth_codes SET used_at = :now WHERE code_hash = :h AND used_at IS NULL"),
+            {"h": code_hash, "now": now},
+        )
+        return int(result.rowcount or 0)
+
+    # -------------------------------------------------------------------- grants
+
+    def insert_grant(self, conn: Connection, row: OAuthGrantRow) -> None:
+        conn.execute(
+            text(
+                "INSERT INTO oauth_grants (id, principal_id, client_id, agent_label, resource, "
+                "created_at, last_used_at, revoked_at, revoked_reason) VALUES "
+                "(:id, :principal_id, :client_id, :agent_label, :resource, :created_at, "
+                ":last_used_at, :revoked_at, :revoked_reason)"
+            ),
+            {
+                "id": row.id,
+                "principal_id": row.principal_id,
+                "client_id": row.client_id,
+                "agent_label": row.agent_label,
+                "resource": row.resource,
+                "created_at": row.created_at,
+                "last_used_at": row.last_used_at,
+                "revoked_at": row.revoked_at,
+                "revoked_reason": row.revoked_reason,
+            },
+        )
+
+    def get_grant(self, conn: Connection, grant_id: str) -> OAuthGrantRow | None:
+        row = (
+            conn.execute(text("SELECT * FROM oauth_grants WHERE id = :id"), {"id": grant_id})
+            .mappings()
+            .first()
+        )
+        return None if row is None else OAuthGrantRow(**dict(row))
+
+    def list_live_grants(
+        self, conn: Connection, principal_id: str | None = None
+    ) -> list[OAuthGrantRow]:
+        """Live grants, newest first: one person's, or everyone's when ``principal_id``
+        is ``None`` (the administrator's list)."""
+        where = "revoked_at IS NULL"
+        params: dict[str, Any] = {}
+        if principal_id is not None:
+            where += " AND principal_id = :pid"
+            params["pid"] = principal_id
+        rows = conn.execute(
+            text(f"SELECT * FROM oauth_grants WHERE {where} ORDER BY created_at DESC, id"),
+            params,
+        ).mappings()
+        return [OAuthGrantRow(**dict(r)) for r in rows]
+
+    def revoke_grant(self, conn: Connection, grant_id: str, now: str, reason: str) -> int:
+        result = conn.execute(
+            text(
+                "UPDATE oauth_grants SET revoked_at = :now, revoked_reason = :reason "
+                "WHERE id = :id AND revoked_at IS NULL"
+            ),
+            {"id": grant_id, "now": now, "reason": reason},
+        )
+        return int(result.rowcount or 0)
+
+    def touch_grant(self, conn: Connection, grant_id: str, now: str) -> None:
+        conn.execute(
+            text("UPDATE oauth_grants SET last_used_at = :now WHERE id = :id"),
+            {"id": grant_id, "now": now},
+        )
+
+    # ------------------------------------------------------------ refresh tokens
+
+    def insert_refresh_token(self, conn: Connection, row: OAuthRefreshTokenRow) -> None:
+        conn.execute(
+            text(
+                "INSERT INTO oauth_refresh_tokens (token_hash, grant_id, issued_at, expires_at, "
+                "rotated_at) VALUES (:token_hash, :grant_id, :issued_at, :expires_at, "
+                ":rotated_at)"
+            ),
+            {
+                "token_hash": row.token_hash,
+                "grant_id": row.grant_id,
+                "issued_at": row.issued_at,
+                "expires_at": row.expires_at,
+                "rotated_at": row.rotated_at,
+            },
+        )
+
+    def get_refresh_token(self, conn: Connection, token_hash: str) -> OAuthRefreshTokenRow | None:
+        row = (
+            conn.execute(
+                text("SELECT * FROM oauth_refresh_tokens WHERE token_hash = :h"),
+                {"h": token_hash},
+            )
+            .mappings()
+            .first()
+        )
+        return None if row is None else OAuthRefreshTokenRow(**dict(row))
+
+    def rotate_refresh_token(self, conn: Connection, token_hash: str, now: str) -> int:
+        result = conn.execute(
+            text(
+                "UPDATE oauth_refresh_tokens SET rotated_at = :now "
+                "WHERE token_hash = :h AND rotated_at IS NULL"
+            ),
+            {"h": token_hash, "now": now},
+        )
+        return int(result.rowcount or 0)
+
+    # --------------------------------------------------------------------- sweep
+
+    def sweep(self, conn: Connection, now: str) -> None:
+        """Delete expired requests and codes, and refresh tokens that are past expiry or
+        belong to a revoked grant. Grants themselves are kept: they are the record of who
+        connected what."""
+        conn.execute(text("DELETE FROM oauth_requests WHERE expires_at <= :now"), {"now": now})
+        conn.execute(text("DELETE FROM oauth_codes WHERE expires_at <= :now"), {"now": now})
+        conn.execute(
+            text(
+                "DELETE FROM oauth_refresh_tokens WHERE expires_at <= :now OR grant_id IN "
+                "(SELECT id FROM oauth_grants WHERE revoked_at IS NOT NULL)"
+            ),
+            {"now": now},
         )
 
 
