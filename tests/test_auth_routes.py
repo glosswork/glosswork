@@ -535,6 +535,28 @@ def _oidc_settings(tmp_path: Path) -> Settings:
     )
 
 
+def _discovering(handler: Any = None) -> httpx2.Client:
+    """An OIDC client whose transport also serves Okta's discovery document, which the flow
+    reads its endpoints from since change 61. Every other request goes to ``handler``."""
+
+    def routed(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/.well-known/openid-configuration"):
+            return httpx2.Response(
+                200,
+                json={
+                    "issuer": ISSUER,
+                    "authorization_endpoint": f"{ISSUER}/v1/authorize",
+                    "token_endpoint": f"{ISSUER}/v1/token",
+                },
+            )
+        if handler is None:  # pragma: no cover - a test that expects no other call
+            raise AssertionError(f"unexpected request to {request.url}")
+        result: httpx2.Response = handler(request)
+        return result
+
+    return httpx2.Client(transport=httpx2.MockTransport(routed))
+
+
 def _id_token(private: Any, **overrides: Any) -> str:
     import jwt
 
@@ -555,7 +577,8 @@ def _id_token(private: Any, **overrides: Any) -> str:
 
 def test_oidc_start_sets_the_transaction_cookie_and_redirects(tmp_path: Path) -> None:
     settings = _oidc_settings(tmp_path)
-    with TestClient(create_app(settings), follow_redirects=False) as client:
+    app = create_app(settings, oidc_http_client=_discovering())
+    with TestClient(app, follow_redirects=False) as client:
         response = client.get("/api/v1/auth/oidc/start")
     assert response.status_code == 302
     assert response.headers["location"].startswith(f"{ISSUER}/v1/authorize?")
@@ -578,7 +601,7 @@ def test_oidc_callback_completes_login_with_no_network_egress(
         calls.append(str(request.url))
         return httpx2.Response(200, json={"id_token": _id_token(private)})
 
-    http_client = httpx2.Client(transport=httpx2.MockTransport(handler))
+    http_client = _discovering(handler)
     app = create_app(settings, jwks_source=jwks_source, oidc_http_client=http_client)
 
     with TestClient(app, follow_redirects=False) as client:
@@ -615,7 +638,7 @@ def test_oidc_callback_refuses_a_mismatched_state_before_exchanging_the_code(
     def handler(request: httpx2.Request) -> httpx2.Response:  # pragma: no cover
         raise AssertionError("the token endpoint must not be reached")
 
-    http_client = httpx2.Client(transport=httpx2.MockTransport(handler))
+    http_client = _discovering(handler)
     app = create_app(settings, jwks_source=jwks_source, oidc_http_client=http_client)
 
     with TestClient(app, follow_redirects=False) as client:

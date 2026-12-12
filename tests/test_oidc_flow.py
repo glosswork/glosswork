@@ -39,15 +39,40 @@ def flow_settings(**overrides: Any) -> Settings:
     return Settings(**base)
 
 
-def mock_client(handler: Any) -> httpx2.Client:
-    return httpx2.Client(transport=httpx2.MockTransport(handler))
+def okta_document(issuer: str = ISSUER) -> dict[str, str]:
+    """Okta's discovery document, as the flow now reads its endpoints from it (change 61)."""
+    return {
+        "issuer": issuer,
+        "authorization_endpoint": f"{issuer}/v1/authorize",
+        "token_endpoint": f"{issuer}/v1/token",
+        "jwks_uri": f"{issuer}/v1/keys",
+    }
+
+
+def mock_client(handler: Any = None, document: dict[str, str] | None = None) -> httpx2.Client:
+    """A client whose transport serves the issuer's discovery document and hands every
+    other request to ``handler``. Serving discovery is the one edit change 61 made to
+    these tests; every assertion about the Okta URLs is as it was."""
+    served = document if document is not None else okta_document()
+
+    def routed(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "GET" and request.url.path.endswith(
+            "/.well-known/openid-configuration"
+        ):
+            return httpx2.Response(200, json=served)
+        if handler is None:  # pragma: no cover - a test that expects no other call
+            raise AssertionError(f"unexpected request to {request.url}")
+        result: httpx2.Response = handler(request)
+        return result
+
+    return httpx2.Client(transport=httpx2.MockTransport(routed))
 
 
 # ------------------------------------------------------------------------------ start
 
 
 def test_start_builds_a_pkce_authorization_url() -> None:
-    service = OidcFlowService(flow_settings())
+    service = OidcFlowService(flow_settings(), mock_client())
     transaction = service.start(REDIRECT_URI)
 
     parsed = urlparse(transaction.authorization_url)
@@ -66,7 +91,7 @@ def test_start_builds_a_pkce_authorization_url() -> None:
 
 
 def test_start_generates_fresh_state_and_verifier_each_call() -> None:
-    service = OidcFlowService(flow_settings())
+    service = OidcFlowService(flow_settings(), mock_client())
     first = service.start(REDIRECT_URI)
     second = service.start(REDIRECT_URI)
     assert first.state != second.state
@@ -136,3 +161,86 @@ def test_exchange_code_refuses_in_standalone_mode() -> None:
     service = OidcFlowService(flow_settings(auth_mode="standalone"), mock_client(handler))
     with pytest.raises(OidcNotConfiguredError):
         service.exchange_code("code", "verifier", REDIRECT_URI)
+
+
+# ------------------------------------------------------------- discovery (change 61)
+
+ENTRA_TENANT = "9f2c1d7e-0000-4000-8000-00000000e17a"
+ENTRA_ISSUER = f"https://login.microsoftonline.com/{ENTRA_TENANT}/v2.0"
+
+
+def entra_document() -> dict[str, str]:
+    base = f"https://login.microsoftonline.com/{ENTRA_TENANT}/oauth2/v2.0"
+    return {
+        "issuer": ENTRA_ISSUER,
+        "authorization_endpoint": f"{base}/authorize",
+        "token_endpoint": f"{base}/token",
+        "jwks_uri": f"https://login.microsoftonline.com/{ENTRA_TENANT}/discovery/v2.0/keys",
+    }
+
+
+def test_an_entra_issuer_signs_in_through_its_own_endpoints() -> None:
+    """Entra's endpoints are under ``/oauth2/v2.0/``, not ``{issuer}/v1/``. Before change
+    61 the flow appended Okta's suffixes and sent people to a page that does not exist."""
+    posted: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        posted.append(str(request.url))
+        return httpx2.Response(200, json={"id_token": "entra-id-token"})
+
+    settings = flow_settings(oidc_issuer=ENTRA_ISSUER)
+    service = OidcFlowService(settings, mock_client(handler, entra_document()))
+
+    start = urlparse(service.start(REDIRECT_URI).authorization_url)
+    assert start.netloc == "login.microsoftonline.com"
+    assert start.path == f"/{ENTRA_TENANT}/oauth2/v2.0/authorize"
+    assert service.exchange_code("code", "verifier", REDIRECT_URI) == "entra-id-token"
+    assert posted == [f"https://login.microsoftonline.com/{ENTRA_TENANT}/oauth2/v2.0/token"]
+
+
+def test_a_discovery_document_naming_another_issuer_is_refused() -> None:
+    document = okta_document("https://attacker.example.com/oauth2/default")
+    service = OidcFlowService(flow_settings(), mock_client(None, document))
+    with pytest.raises(OidcNotConfiguredError, match="names the issuer"):
+        service.start(REDIRECT_URI)
+
+
+def test_a_plain_http_endpoint_is_refused_off_loopback() -> None:
+    document = okta_document()
+    document["token_endpoint"] = "http://example.okta.com/oauth2/default/v1/token"
+    service = OidcFlowService(flow_settings(), mock_client(None, document))
+    with pytest.raises(OidcNotConfiguredError, match="not an https address"):
+        service.start(REDIRECT_URI)
+
+
+def test_a_loopback_http_provider_is_accepted_for_the_test_suites() -> None:
+    issuer = "http://localhost:9555"
+    service = OidcFlowService(
+        flow_settings(oidc_issuer=issuer), mock_client(None, okta_document(issuer))
+    )
+    assert service.start(REDIRECT_URI).authorization_url.startswith(f"{issuer}/v1/authorize?")
+
+
+def test_an_unreadable_discovery_document_names_the_url() -> None:
+    def broken(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(404, text="not here")
+
+    client = httpx2.Client(transport=httpx2.MockTransport(broken))
+    service = OidcFlowService(flow_settings(), client)
+    with pytest.raises(OidcNotConfiguredError, match=r"\.well-known/openid-configuration"):
+        service.start(REDIRECT_URI)
+
+
+def test_discovery_is_read_once_per_process() -> None:
+    reads: list[str] = []
+
+    def counting(request: httpx2.Request) -> httpx2.Response:
+        reads.append(request.method)
+        return httpx2.Response(200, json=okta_document())
+
+    service = OidcFlowService(
+        flow_settings(), httpx2.Client(transport=httpx2.MockTransport(counting))
+    )
+    service.start(REDIRECT_URI)
+    service.start(REDIRECT_URI)
+    assert reads == ["GET"]

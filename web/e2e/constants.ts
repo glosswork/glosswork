@@ -47,7 +47,8 @@ export const E2E_BASE_URL = process.env.GW_E2E_BASE_URL ?? `http://localhost:${E
  * `/.well-known/openid-configuration` and `/jwks` for `PyJwkClientJwksSource`'s real discovery
  * (this is a genuine local HTTP round trip, deliberately — the "no network egress" property
  * this preserves is that nothing leaves *localhost*, not that no HTTP happens at all), and
- * implements just enough of `/v1/authorize` and `/v1/token` for one fixed identity. It does not
+ * implements just enough of an authorize and a token endpoint (at Entra's `/oauth2/v2.0/` paths,
+ * read from its discovery document) for one fixed identity. It does not
  * validate PKCE's `code_verifier` against the `code_challenge` it was sent — that is the
  * *provider's* defense against a stolen authorization code, immaterial to proving this
  * application's own OIDC client code paths work end-to-end in one browser process it controls.
