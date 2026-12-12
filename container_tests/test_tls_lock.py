@@ -100,7 +100,7 @@ class Authority:
 
 def _authority(common_name: str) -> Authority:
     """A self-signed certificate authority with a fresh key."""
-    key = ec.generate_private_key(ec.SECP256R1())
+    key = ec.generate_private_key(ec.SECP384R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     now = datetime.now(UTC)
     certificate = (
@@ -129,7 +129,7 @@ def _leaf(
     authority: Authority, directory: Path, stem: str, *, server: bool = False
 ) -> tuple[Path, Path]:
     """A certificate signed by ``authority``, written with its key. Returns both paths."""
-    key = ec.generate_private_key(ec.SECP256R1())
+    key = ec.generate_private_key(ec.SECP384R1())
     now = datetime.now(UTC)
     usage = ExtendedKeyUsageOID.SERVER_AUTH if server else ExtendedKeyUsageOID.CLIENT_AUTH
     builder = (
