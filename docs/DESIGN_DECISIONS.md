@@ -846,3 +846,39 @@ with that key, and keys are immutable, so the type cannot be renamed out of the 
 `web/e2e/workspace-routes.spec.ts`.
 
 **See.** `docs/DESIGN.md` sections 8.1, 8.6 and 8.7; `PRD.md` FR-U1.
+
+### DD-52: The workspace is its own OAuth authorization server for `/mcp`, recognizing Claude and ChatGPT by their client metadata documents
+
+With `GW_OAUTH_ENABLED` on, the workspace publishes protected-resource metadata (RFC 9728) and
+authorization-server metadata (RFC 8414), and serves authorize and token endpoints for `/mcp`
+only: OAuth 2.1 with PKCE S256, `iss` on every redirect (RFC 9207), `resource` checked (RFC 8707),
+single-use 60-second codes, one-hour access tokens and rotating refresh tokens with a 60-second
+reuse grace. It recognizes exactly two clients by their Client ID Metadata Document URLs, pinned
+in `services/oauth_grants.py` with one return address each, and fetches nothing. A consent request
+is bound to the browser that opened it by an `HttpOnly` cookie, and the consent screen is shown on
+every connection. An access token is an `access_tokens` row naming its grant, resolved by the one
+resolver (DD-8) and refused at the edge on every `/api/` path. `/mcp` answers `401` with
+`WWW-Authenticate: Bearer resource_metadata=...` only for a request with no `Authorization`
+header or a refused sign-in token; everything else keeps the JSON-RPC refusal.
+
+**Why.** Claude and ChatGPT connect a remote MCP server by OAuth, started by a `401`; a shared
+pasted token makes everyone the same principal, which defeats per-person grants and attribution.
+Being the authorization server keeps the workspace's own sign-in (password, emailed code, OIDC)
+as the only identity source, so no identity provider is required. Pinned client documents
+instead of dynamic registration or fetching mean no outbound request, no stored client table and
+no open redirect: an unknown app or return address is shown a page and never redirected. The
+narrow `401` keeps the Desktop extension and Claude Code, which hold pasted tokens, from ever
+opening a browser on a wrong token. The refresh grace exists because Claude refreshes on its own
+clock and on a `401`, so a strict reuse check would disconnect people at random.
+
+**Accepted limits.** A connection's calls are recorded as `auth_method` `pat`; the audit row
+names the person and the app's label but not which of a person's connections made it. An
+authorize link someone else started can still be approved by a person who ignores the consent
+screen's warning to cancel. Restoring a backup brings back connections revoked after it.
+
+**Held by.** `tests/test_oauth_discovery.py`, `tests/test_oauth_authorize.py`,
+`tests/test_oauth_tokens.py`, `tests/test_oauth_clients.py`, `tests/test_oauth_identity.py`,
+`tests/test_oauth_off.py`, `web/e2e/oauth-connect.spec.ts`.
+
+**See.** `docs/DEPLOYMENT.md` section 5b; `docs/DATA_MODEL.md` section 2; `docs/MCP_TOOLS.md`
+section 1; `PRD.md` FR-I20, FR-I21.

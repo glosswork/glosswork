@@ -872,8 +872,11 @@ static bundle, and **six pre-authentication routes that must be reachable to obt
 credential at all** — `/api/v1/auth/login`, `/api/v1/auth/oidc/start`,
 `/api/v1/auth/oidc/callback`, `/api/v1/auth/modes`, the last so the sign-in page can render
 the right form before anyone has signed in, and `/api/v1/auth/code/request` and
-`/api/v1/auth/code/verify`, which answer `feature_disabled` unless section 5a's relay is set. A test walks every registered route against that
-allowlist, so the set cannot grow silently.
+`/api/v1/auth/code/verify`, which answer `feature_disabled` unless section 5a's relay is set.
+With `GW_OAUTH_ENABLED` on (section 5b), five more answer without one: the three
+`/.well-known/oauth-*` metadata documents, `/api/v1/oauth/authorize` and
+`/api/v1/oauth/token`. With it off they are not mounted at all. A test walks every registered
+route against that allowlist, so the set cannot grow silently.
 
 **A credential-exempt request runs as a reader, never as an administrator** (DD-15).
 Those routes each build their own actor for the write they attribute, and the edge actor that
@@ -881,6 +884,49 @@ labels the access log line carries `read` scope. Were it to carry `admin` and be
 administrator, a fifth entry added to that list would not run *without* a credential — it would
 run as a full administrator, satisfying both the scope and role checks. Both allowlists are pinned
 by exact equality in the test suite.
+
+### Signing in with Microsoft Entra ID
+
+The OIDC mode reads its endpoints from the issuer's discovery document
+(`{GW_OIDC_ISSUER}/.well-known/openid-configuration`), so Okta and Entra ID both work with no
+setting beyond the issuer. The document must name the same issuer, and its endpoints must be
+`https` (plain `http` is accepted only on `localhost`). If it cannot be read, sign-in fails with a
+message naming the URL. Entra sends groups as object IDs and drops them past 200, so roles come
+from **app roles** in the `roles` claim instead.
+
+In the Microsoft Entra admin center (https://entra.microsoft.com), in your own tenant:
+
+1. **App registrations > New registration.** Name `Glosswork`. Supported account types:
+   "Accounts in this organizational directory only (Single tenant)". Redirect URI: platform
+   **Web**, `https://<your workspace host>/api/v1/auth/oidc/callback`, exactly as
+   `GW_BASE_URL` spells the host. Register.
+2. **Overview.** Copy the **Application (client) ID** and the **Directory (tenant) ID**.
+3. **Certificates & secrets > Client secrets > New client secret.** Copy its **Value** once,
+   into your password manager. It goes in `GW_OIDC_CLIENT_SECRET` and nowhere else.
+4. **Token configuration > Add optional claim.** Token type **ID**, claim `email`. Accept the
+   prompt to turn on the Microsoft Graph email permission. Without it the ID token carries no
+   email, and the person arrives with no address on record.
+5. **App roles > Create app role,** twice, each with allowed member types **Users/Groups** and
+   enabled:
+   - Display name `Glosswork admin`, Value `glosswork-admin`.
+   - Display name `Glosswork creator`, Value `glosswork-creator`.
+6. **Enterprise applications > Glosswork > Users and groups > Add user/group.** Give each
+   person the admin role, the creator role, or no role, which means `member`.
+
+Then set:
+
+```
+GW_AUTH_MODE=oidc        # or both, to keep local passwords too
+GW_OIDC_ISSUER=https://login.microsoftonline.com/<tenant id>/v2.0
+GW_OIDC_CLIENT_ID=<application (client) id>
+GW_OIDC_CLIENT_SECRET=<the secret value>
+GW_OIDC_GROUP_CLAIM=roles
+GW_OIDC_ADMIN_GROUPS=glosswork-admin
+GW_OIDC_CREATOR_GROUPS=glosswork-creator
+```
+
+No Application ID URI or exposed API is needed. Those matter when Entra is the authorization
+server an app talks to; for Claude and ChatGPT the workspace is (section 5b).
 
 ## 5a. Sign-in by emailed code, for a hosted workspace
 
@@ -1009,6 +1055,58 @@ python -m glosswork.admin clear-sign-in-codes --email <address>
 
 It deletes the address's code rows, which resets its count, prints how many it deleted, and touches
 nothing else.
+
+## 5b. Connecting Claude and ChatGPT by sign-in
+
+With `GW_OAUTH_ENABLED=true`, a person connects Claude (claude.ai) or ChatGPT to the
+workspace by signing in, and the app then works **as that person**: their role and grants
+apply, and every change it makes shows their name, marked as made with Claude or ChatGPT. No
+token is copied anywhere. It is off by default, and off, every path below answers exactly what
+it did before.
+
+**What it needs.** The workspace must be reachable over public HTTPS from Anthropic's and
+OpenAI's clouds, and `GW_BASE_URL` must be that public `https` address. Startup refuses
+otherwise, naming `GW_BASE_URL` (plain `http` is accepted only on `localhost`, for tests).
+`GW_OAUTH_ACCESS_TOKEN_SECONDS` (default 3600) and `GW_OAUTH_REFRESH_TOKEN_DAYS` (default 30)
+set how long the app's tokens live; the app refreshes on its own, and a connection left unused
+past the second has to Connect again.
+
+**Only these two apps.** The workspace recognizes Claude and ChatGPT by their published client
+documents, each with its one return address, and fetches nothing to do so. Any other app that
+tries is shown a page saying so and pointing at personal access tokens. Claude Code, the Desktop
+extension and scripts keep using personal access tokens, which this setting does not change; a
+wrong pasted token still gets the same JSON-RPC error and never opens a browser.
+
+**What the owner of a Claude or ChatGPT organization enters.** Add a custom connector with the
+address `https://<your workspace host>/mcp`. Keep the detected OAuth sign-in and the detected
+client option, and type nothing else. Each member then opens the connector and clicks Connect,
+signs in to the workspace the usual way (password, emailed code or OIDC), and approves on the
+consent screen. The consent screen is shown every time and says which account is connecting;
+only people the workspace has invited can connect.
+
+**Connected apps.** Each person sees their connections on the Setup page and can disconnect any
+of them; an administrator also sees everyone's and can disconnect any. Disconnecting stops the
+app at once. Deactivating a person, or setting their password, disconnects all of their apps in
+the same step, and a role change takes effect on the app's next call.
+
+**What the audit trail shows.** A change made through a connection is recorded like one made
+with a personal access token (`auth_method` `pat`), under the person's name with the app's agent
+label (`claude` or `chatgpt`, unless the app names one itself). Connecting and disconnecting are
+recorded as their own events. The record does not say which connection made a change
+when a person has more than one.
+
+**These tokens reach `/mcp` only.** A sign-in token sent to any `/api/` path is refused with
+"This sign-in is for this workspace's MCP endpoint only. Use a personal access token for the
+REST API."
+
+**Moving a team off one shared token.** Claude cannot change a connector's sign-in in place. The
+owner removes the organization's connector and adds the same address again as above; each
+member clicks Connect and signs in; then an administrator revokes the shared token on the Setup
+page. Changes already made through the shared token keep that token's principal in the history,
+because history is never rewritten.
+
+**After a restore.** Restoring a backup brings back any connection that was disconnected after
+the backup was taken. Disconnect those again on the Setup page.
 
 ## 6. Backup and restore
 

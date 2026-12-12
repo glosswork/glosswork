@@ -493,6 +493,12 @@ principal may touch, and how. Superseding FR-I3's "members read and write all re
   inviter is an active administrator, and can be revoked, including while the workspace is
   read-only. Removing a person ends their sessions and revokes their tokens at once, and a code
   sent before the removal no longer signs them in.
+- **FR-I20.** **A person connects Claude (claude.ai) or ChatGPT by signing in** (DD-52), where
+  `GW_OAUTH_ENABLED` is on: they click Connect in the app, sign in, and approve on a consent screen
+  shown every time. The app then works as them, under the label `claude` or `chatgpt`, on `/mcp`
+  only. Other tools keep personal access tokens, and a wrong pasted token never prompts a sign-in.
+- **FR-I21.** **Connected apps** on the Setup page: each person's own, and everyone's for an
+  administrator, each with Disconnect. Deactivation and a password set disconnect them too.
 
 ### 6.10 Audit
 

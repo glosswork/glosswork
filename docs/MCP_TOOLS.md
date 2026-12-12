@@ -88,6 +88,22 @@ Notifications are not gated and must not be: they carry no request id and have n
 compliant client that sends one before it sends a token would see a protocol error it could not
 act on.
 
+**With sign-in connections on (`GW_OAUTH_ENABLED`, DD-52), two of those refusals become a `401`.**
+Claude (claude.ai) and ChatGPT start their OAuth sign-in only on a `401` that points at the
+workspace's protected-resource metadata, so `/mcp` answers:
+
+| The request carries | The answer |
+| --- | --- |
+| No `Authorization` header | `401`, `WWW-Authenticate: Bearer resource_metadata="{GW_BASE_URL}/.well-known/oauth-protected-resource/mcp"`, body `{"error": "invalid_token", "error_description": ...}` saying the workspace needs a sign-in or a personal access token |
+| A `gw_oat_` sign-in token that is unknown, expired, disconnected, or whose person is deactivated or demoted past it | `401`, the same header with `, error="invalid_token"` added, so the app refreshes or asks the person to Connect again |
+| Anything else, including a wrong or revoked `gw_pat_` and `Authorization: Bearer ` with nothing after it | Exactly the JSON-RPC refusal above, never a `401`, so a client holding a pasted token never opens a browser |
+
+With the setting off, none of this applies and every row is the JSON-RPC refusal above. A sign-in
+token works on `/mcp` only: every `/api/` path refuses it with `401` and "This sign-in is for this
+workspace's MCP endpoint only. Use a personal access token for the REST API." Its calls are
+attributed to the person who connected, under the agent label `claude` or `chatgpt` unless a call
+names its own.
+
 **`GET /mcp` does not exist on this deployment.** That verb is the SSE stream, and this deployment
 is stateless with `json_response=True` and never sends a server-initiated message, so the handler
 served nothing while holding a connection open indefinitely for any anonymous caller. The router
