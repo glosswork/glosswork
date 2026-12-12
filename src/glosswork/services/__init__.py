@@ -45,7 +45,7 @@ from glosswork.services.bootstrap import BootstrapService
 from glosswork.services.changes import ChangeFeedService
 from glosswork.services.comments import CommentService
 from glosswork.services.csv import CsvService
-from glosswork.services.embedding import EmbeddingProvider, build_provider
+from glosswork.services.embedding import EmbeddingProvider, build_deferred_provider
 from glosswork.services.export import ExportService
 from glosswork.services.invites import InviteService
 from glosswork.services.oidc import (
@@ -104,6 +104,8 @@ class ServiceBundle:
     # as it was. It is the only sender in the product.
     relay: RelaySender | None
     embedding_provider: EmbeddingProvider | None
+    # Held so the lifespan can warm its dummy hash off the startup path (change 66).
+    passwords: PasswordService
 
 
 def build_services(
@@ -153,7 +155,7 @@ def build_services(
     if embedding_provider is None and settings.embedding_enabled:
         # DD-32: located by configuration, never downloaded. Fails fast with a
         # ConfigError naming GW_MODEL_DIR when the image or the checkout has no model.
-        embedding_provider = build_provider(settings.model_dir, settings.embedding_model)
+        embedding_provider = build_deferred_provider(settings.model_dir, settings.embedding_model)
     search_index = SearchIndexService(
         db,
         search_repo,
@@ -328,4 +330,5 @@ def build_services(
         sign_in_codes=sign_in_codes,
         relay=relay,
         embedding_provider=embedding_provider,
+        passwords=passwords,
     )

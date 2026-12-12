@@ -15,6 +15,8 @@ at the shipped default.
 
 from __future__ import annotations
 
+import threading
+
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
@@ -58,7 +60,11 @@ class PasswordService:
             parallelism=settings.argon2_parallelism,
         )
         self.policy = PasswordPolicy(settings.password_min_length)
-        self._dummy_hash = self._hasher.hash(_DUMMY_PASSWORD)
+        # Computed on first use, not here: at a quarter of a CPU one Argon2 hash is over a
+        # second, which sat between process start and the port opening on a cold start
+        # (change 66). ``warm`` pays it on a background thread right after startup.
+        self._dummy: str | None = None
+        self._dummy_lock = threading.Lock()
 
     @property
     def parameters(self) -> tuple[int, int, int]:
@@ -78,6 +84,16 @@ class PasswordService:
         except (VerifyMismatchError, VerificationError, InvalidHashError):
             return False
 
+    def warm(self) -> None:
+        """Compute the dummy hash now, so the first unknown-email login does not pay it."""
+        self._dummy_hash()
+
+    def _dummy_hash(self) -> str:
+        with self._dummy_lock:
+            if self._dummy is None:
+                self._dummy = self._hasher.hash(_DUMMY_PASSWORD)
+            return self._dummy
+
     def verify_dummy(self) -> None:
         """Burn one verification against a real Argon2id hash.
 
@@ -86,7 +102,7 @@ class PasswordService:
         microseconds while "wrong password" takes ~30 ms, which is a user-enumeration
         oracle regardless of the two responses being byte-identical.
         """
-        self.verify(self._dummy_hash, _DUMMY_PASSWORD + "-wrong")
+        self.verify(self._dummy_hash(), _DUMMY_PASSWORD + "-wrong")
 
     def needs_rehash(self, password_hash: str) -> bool:
         try:

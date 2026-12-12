@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
+import threading
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -19,7 +21,7 @@ from starlette.staticfiles import StaticFiles
 
 from glosswork.actor import bootstrap_actor
 from glosswork.auth import PatTokenResolver, TokenResolver, no_credential_message
-from glosswork.config import ConfigError, Settings, load_settings
+from glosswork.config import LISTEN_PORT, ConfigError, Settings, load_settings
 from glosswork.db import Database, check_search_extensions
 from glosswork.errors import (
     GlossworkError,
@@ -46,7 +48,7 @@ from glosswork.repositories.sqlite import (
     SqliteSearchRepository,
 )
 from glosswork.services import ServiceBundle, build_services
-from glosswork.services.embedding import EmbeddingProvider
+from glosswork.services.embedding import DeferredProvider, EmbeddingProvider
 from glosswork.services.embedding_worker import EmbeddingWorker
 from glosswork.services.oidc import JwksSource
 from glosswork.timeutil import format_datetime
@@ -320,6 +322,47 @@ def _clear_backup_staging_at_startup(services: ServiceBundle, logger: Any) -> No
         logger.info("backup_staging_cleared", removed=removed)
 
 
+LISTEN_WAIT_SECONDS = 3.0
+
+
+async def _wait_until_listening(port: int, patience: float = LISTEN_WAIT_SECONDS) -> None:
+    """Return once ``port`` accepts a TCP connection, or after ``patience`` seconds.
+
+    The lifespan runs before uvicorn binds, so this is how startup work that must not
+    delay the bind waits for it (change 66). The fallback is for a process that is not
+    served by uvicorn on this port (tests), where nothing will ever answer.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + patience
+    while loop.time() < deadline:
+        try:
+            _, writer = await asyncio.open_connection("127.0.0.1", port)
+        except OSError:
+            await asyncio.sleep(0.05)
+            continue
+        writer.close()
+        return
+
+
+def _start_background_work(services: ServiceBundle, worker: EmbeddingWorker | None) -> None:
+    """Start the model load, the dummy-hash warm-up and the embedding worker."""
+    provider = services.embedding_provider
+    if isinstance(provider, DeferredProvider):
+        provider.start()
+    threading.Thread(target=services.passwords.warm, name="password-warm", daemon=True).start()
+    # After the provider's load has begun: the worker's first batch, if the queue is not
+    # empty, waits on that load instead of starting a second one.
+    if worker is not None:
+        worker.start()
+
+
+async def _start_background_work_when_listening(
+    services: ServiceBundle, worker: EmbeddingWorker | None
+) -> None:
+    await _wait_until_listening(LISTEN_PORT)
+    _start_background_work(services, worker)
+
+
 def create_app(
     settings: Settings,
     migrate_on_startup: bool = True,
@@ -449,7 +492,6 @@ def create_app(
                 SqliteCommentRepository(),
                 services.embedding_provider,
             )
-            worker.start()
         app.state.embedding_worker = worker
         # DD-39. The usage counter's flushing thread. Started here rather than in
         # ``build_services`` because tests build bundles without ever running a lifespan,
@@ -458,7 +500,23 @@ def create_app(
         # A mounted sub-app's lifespan never runs, so the host enters the MCP
         # session manager itself (DD-5).
         async with mcp.session_manager.run():
-            yield
+            # The slow pieces of startup run in the background so the port opens first
+            # (change 66): the embedding model (``/readyz`` stays 503 until it is loaded),
+            # the sign-in dummy hash, and the worker that waits on the model. With the real
+            # model they wait until the port accepts a connection, because on a small
+            # shared CPU they would otherwise take the CPU the bind needs.
+            starter: asyncio.Task[None] | None = None
+            if isinstance(services.embedding_provider, DeferredProvider):
+                starter = asyncio.create_task(
+                    _start_background_work_when_listening(services, worker)
+                )
+            else:
+                _start_background_work(services, worker)
+            try:
+                yield
+            finally:
+                if starter is not None:
+                    starter.cancel()
         # The usage flush goes **first**, and with a budget of its own. A stop has a
         # platform grace to fit inside -- as little as 5 s on some platforms -- and
         # ``EmbeddingWorker.stop`` below already claims up to 5 s of it for one worst-case
@@ -640,6 +698,18 @@ def create_app(
             return JSONResponse(
                 {"status": "not_ready", "pending_migrations": pending}, status_code=503
             )
+        # The embedding model loads in the background (change 66), so a process can be
+        # listening before it can serve search. Not ready until it is, which is what
+        # provisioning, backup, configure and upgrade wait on.
+        services = getattr(request.app.state, "services", None)
+        provider = getattr(services, "embedding_provider", None)
+        if isinstance(provider, DeferredProvider) and not provider.is_ready:
+            reason = (
+                "embedding model failed to load"
+                if provider.load_error is not None
+                else "embedding model loading"
+            )
+            return JSONResponse({"status": "not_ready", "reason": reason}, status_code=503)
         return JSONResponse({"status": "ok"})
 
     # Serve the built frontend (FR-P1: single container, single process). Skipped
