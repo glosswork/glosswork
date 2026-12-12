@@ -95,6 +95,9 @@ def test_every_constant_time_comparison_in_the_product_is_named() -> None:
     assert comparing == {
         "src/glosswork/routes/auth.py",
         "src/glosswork/services/bootstrap.py",
+        # Change 61: a PKCE verifier against its challenge, and a consent request's binder
+        # cookie against its stored hash.
+        "src/glosswork/services/oauth.py",
         "src/glosswork/services/sessions.py",
         # Change 9: an emailed sign-in code against each live code's stored hash.
         "src/glosswork/services/sign_in_codes.py",

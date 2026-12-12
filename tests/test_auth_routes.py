@@ -657,3 +657,71 @@ def test_oidc_callback_refuses_a_missing_state(tmp_path: Path) -> None:
     with TestClient(create_app(settings), follow_redirects=False) as client:
         response = client.get("/api/v1/auth/oidc/callback", params={"code": "the-code"})
     assert response.status_code == 401
+
+
+# ------------------------------------------------- OIDC returns to a consent screen (61)
+
+
+def _oauth_oidc_app(tmp_path: Path, private: Any, jwk: dict[str, Any]) -> FastAPI:
+    settings = _oidc_settings(tmp_path).model_copy(update={"oauth_enabled": True})
+    jwks_source = StaticJwksSource({KID: __import__("jwt").PyJWK.from_dict(jwk)})
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"id_token": _id_token(private)})
+
+    return create_app(settings, jwks_source=jwks_source, oidc_http_client=_discovering(handler))
+
+
+def _callback(client: TestClient, start: Any) -> Any:
+    tx_value = _set_cookie(start, "gw_oidc_tx").split(";")[0].split("=", 1)[1]
+    state = tx_value.split(":", 1)[0]
+    return client.get("/api/v1/auth/oidc/callback", params={"code": "c", "state": state})
+
+
+def test_an_oidc_sign_in_from_a_consent_screen_returns_to_it(
+    tmp_path: Path, oidc_keypair: Any
+) -> None:
+    private, jwk = oidc_keypair
+    app = _oauth_oidc_app(tmp_path, private, jwk)
+    with TestClient(app, follow_redirects=False) as client:
+        start = client.get(
+            "/api/v1/auth/oidc/start", params={"return_to": "/workspace/connect/abc_DEF-1"}
+        )
+        callback = _callback(client, start)
+    assert callback.status_code == 302
+    assert callback.headers["location"] == "/workspace/connect/abc_DEF-1"
+
+
+@pytest.mark.parametrize(
+    "return_to",
+    [
+        "https://evil.example.com/workspace/connect/abc",
+        "//evil.example.com/workspace/connect/abc",
+        "/workspace/setup",
+        "/workspace/connect/abc/../../setup",
+        "/workspace/connect/",
+    ],
+)
+def test_any_other_return_path_is_ignored(
+    tmp_path: Path, oidc_keypair: Any, return_to: str
+) -> None:
+    private, jwk = oidc_keypair
+    app = _oauth_oidc_app(tmp_path, private, jwk)
+    with TestClient(app, follow_redirects=False) as client:
+        start = client.get("/api/v1/auth/oidc/start", params={"return_to": return_to})
+        callback = _callback(client, start)
+    assert callback.headers["location"] == "/"
+
+
+def test_a_return_path_planted_in_the_cookie_is_checked_again_at_the_callback(
+    tmp_path: Path, oidc_keypair: Any
+) -> None:
+    private, jwk = oidc_keypair
+    app = _oauth_oidc_app(tmp_path, private, jwk)
+    with TestClient(app, follow_redirects=False) as client:
+        start = client.get("/api/v1/auth/oidc/start")
+        tx_value = _set_cookie(start, "gw_oidc_tx").split(";")[0].split("=", 1)[1]
+        state = tx_value.split(":", 1)[0]
+        client.cookies.set("gw_oidc_tx", f"{tx_value}:..%2F..%2Fsetup", path="/api/v1/auth/oidc")
+        callback = client.get("/api/v1/auth/oidc/callback", params={"code": "c", "state": state})
+    assert callback.headers["location"] == "/"

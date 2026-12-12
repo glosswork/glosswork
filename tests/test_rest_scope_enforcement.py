@@ -130,6 +130,14 @@ def test_the_exemption_allowlist_is_exactly_the_named_entries() -> None:
             "/api/v1/bootstrap",
             "/api/v1/usage",
             "/api/v1/operator/backup",
+            # Change 61: the OAuth metadata an app reads before it has any credential, and
+            # the two endpoints it calls to get one. None of them is mounted unless
+            # GW_OAUTH_ENABLED is on.
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-protected-resource/mcp",
+            "/.well-known/oauth-authorization-server",
+            "/api/v1/oauth/authorize",
+            "/api/v1/oauth/token",
         }
     )
 
@@ -171,6 +179,12 @@ def test_the_credential_exempt_allowlist_is_exactly_the_named_paths() -> None:
             "/api/v1/bootstrap",
             "/api/v1/usage",
             "/api/v1/operator/backup",
+            # Change 61: an app asks for a credential here, so it cannot present one yet.
+            # Authorize only stores a request and redirects to the consent screen, which is
+            # what needs a signed-in person; the token endpoint's authority is the code or
+            # refresh token in its body. Mounted only with GW_OAUTH_ENABLED on.
+            "/api/v1/oauth/authorize",
+            "/api/v1/oauth/token",
         }
     )
 

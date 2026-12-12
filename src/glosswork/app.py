@@ -21,7 +21,7 @@ from starlette.staticfiles import StaticFiles
 
 from glosswork.actor import bootstrap_actor
 from glosswork.auth import PatTokenResolver, TokenResolver, no_credential_message
-from glosswork.config import LISTEN_PORT, ConfigError, Settings, load_settings
+from glosswork.config import LISTEN_PORT, ConfigError, Settings, check_oauth, load_settings
 from glosswork.db import Database, check_search_extensions
 from glosswork.errors import (
     GlossworkError,
@@ -35,6 +35,8 @@ from glosswork.logging import configure_logging, get_logger
 from glosswork.mcp_server import create_mcp_server
 from glosswork.middleware import (
     MCP_PATH,
+    FrameDenied,
+    McpOAuthChallenge,
     McpPayloadEnvelope,
     RequestContextMiddleware,
     is_api_path,
@@ -50,6 +52,7 @@ from glosswork.repositories.sqlite import (
 from glosswork.services import ServiceBundle, build_services
 from glosswork.services.embedding import DeferredProvider, EmbeddingProvider
 from glosswork.services.embedding_worker import EmbeddingWorker
+from glosswork.services.oauth import C2_NO_CREDENTIAL, PROTECTED_RESOURCE_PATH
 from glosswork.services.oidc import JwksSource
 from glosswork.timeutil import format_datetime
 
@@ -373,6 +376,8 @@ def create_app(
 ) -> FastAPI:
     configure_logging(settings.log_level)
     logger = get_logger(__name__)
+    # Change 61: a Settings built in code takes the same check load_settings applies.
+    check_oauth(settings)
 
     # The MCP server is built once per process and mounted before the lifespan runs;
     # it reaches the services lazily through app.state (DD-3, DD-8).
@@ -552,6 +557,10 @@ def create_app(
         get_services=_services,
         max_request_bytes=settings.max_request_bytes,
     )
+    if settings.oauth_enabled:
+        # Outside the request-context middleware, so its headers land on that edge's own
+        # refusals too (change 61).
+        app.add_middleware(FrameDenied)
 
     @app.exception_handler(GlossworkError)
     def _glosswork_error_handler(request: Request, exc: GlossworkError) -> JSONResponse:
@@ -667,14 +676,25 @@ def create_app(
     # serves nothing belongs; the SDK client never issues it, because
     # ``handle_get_stream`` short-circuits while ``session_id`` is None. ``DELETE``
     # stays, since removing it changes nothing any client does.
+    # Wrapped so the SDK's 21-byte plain-text 413 is replaced by the project envelope:
+    # without it REST would answer with a ``payload_too_large`` envelope while MCP kept the
+    # plain text, which is the asymmetry DD-19 removed for the unclassified case.
+    mcp_endpoint: Any = McpPayloadEnvelope(mcp_app, settings.max_request_bytes, allowed_hosts)
+    if settings.oauth_enabled:
+        # Change 61: ``401`` with the resource metadata where Claude and ChatGPT need it to
+        # start sign-in, and nowhere a pasted token would notice. Not installed at all
+        # with OAuth off.
+        base = (settings.base_url or "").rstrip("/")
+        mcp_endpoint = McpOAuthChallenge(
+            mcp_endpoint,
+            resolver,
+            resource_metadata_url=f"{base}{PROTECTED_RESOURCE_PATH}/mcp",
+            no_credential_message=C2_NO_CREDENTIAL,
+        )
     app.router.routes.append(
         Route(
             MCP_PATH,
-            # Wrapped so the SDK's 21-byte plain-text 413 is replaced by the project
-            # envelope: without it REST would answer with a ``payload_too_large``
-            # envelope while MCP kept the plain text, which is the
-            # asymmetry DD-19 removed for the unclassified case.
-            endpoint=McpPayloadEnvelope(mcp_app, settings.max_request_bytes, allowed_hosts),
+            endpoint=mcp_endpoint,
             methods=["POST", "DELETE"],
             include_in_schema=False,
         )

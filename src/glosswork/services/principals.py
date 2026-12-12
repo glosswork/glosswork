@@ -41,11 +41,13 @@ from glosswork.errors import (
 from glosswork.repositories.interfaces import (
     AccessTokenRepository,
     AuditRepository,
+    OAuthRepository,
     PrincipalRepository,
     SessionRepository,
 )
 from glosswork.repositories.models import PrincipalRow
 from glosswork.services.base import make_event
+from glosswork.services.oauth_grants import revoke_grant_in_txn
 from glosswork.services.passwords import PasswordService
 from glosswork.timeutil import format_datetime, utc_now
 
@@ -233,6 +235,7 @@ class PrincipalService:
         audit_repo: AuditRepository,
         passwords: PasswordService,
         session_repo: SessionRepository,
+        oauth_repo: OAuthRepository | None = None,
     ) -> None:
         self._db = db
         self._principals = principal_repo
@@ -240,6 +243,10 @@ class PrincipalService:
         self._audit = audit_repo
         self._passwords = passwords
         self._sessions = session_repo
+        # Change 61. Every path that revokes all of a person's access tokens also revokes
+        # their app connections, or the connection's refresh token would mint a fresh
+        # access token an hour later and a reset meant to lock out a thief would not.
+        self._oauth = oauth_repo
 
     @property
     def passwords(self) -> PasswordService:
@@ -650,6 +657,7 @@ class PrincipalService:
             events.extend(
                 self._revoke_sessions(conn, actor, existing, ts, note="principal deactivated")
             )
+            events.extend(self._revoke_grants(conn, actor, existing, ts, "person deactivated"))
             self._audit.append(conn, events)
             refreshed = self._require(conn, principal_id)
         return refreshed
@@ -743,6 +751,7 @@ class PrincipalService:
                     keep_session_hash=keep_session_hash,
                 )
             )
+            events.extend(self._revoke_grants(conn, actor, existing, ts, "password reset"))
             self._audit.append(conn, events)
             refreshed = self._require(conn, principal_id)
         return refreshed
@@ -1001,6 +1010,20 @@ class PrincipalService:
                     new_value=ts,
                     note=note,
                 )
+            )
+        return events
+
+    def _revoke_grants(
+        self, conn: Connection, actor: ActorContext, principal: PrincipalRow, ts: str, reason: str
+    ) -> list[Any]:
+        """Revoke every live app connection ``principal`` holds, in the caller's
+        transaction (change 61). One audit event per connection."""
+        if self._oauth is None:
+            return []
+        events: list[Any] = []
+        for grant in self._oauth.list_live_grants(conn, principal.id):
+            events.extend(
+                revoke_grant_in_txn(conn, self._oauth, self._tokens, actor, grant, ts, reason)
             )
         return events
 

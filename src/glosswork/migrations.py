@@ -724,6 +724,75 @@ _SIGN_IN_CODES_AND_INVITES_SCHEMA: tuple[str, ...] = (
     """,
 )
 
+_OAUTH_SCHEMA: tuple[str, ...] = (
+    # -- people connect Claude and ChatGPT by signing in (docs/DATA_MODEL.md section 2,
+    # change 61). The workspace is its own OAuth authorization server for ``/mcp``.
+    #
+    # A grant is one person's connection of one app: what Connected apps lists and what
+    # Disconnect revokes. It is created when the person clicks Connect.
+    """
+    CREATE TABLE oauth_grants (
+      id              TEXT PRIMARY KEY,
+      principal_id    TEXT NOT NULL REFERENCES principals(id),
+      client_id       TEXT NOT NULL,
+      agent_label     TEXT NOT NULL,
+      resource        TEXT NOT NULL,
+      created_at      TEXT NOT NULL,
+      last_used_at    TEXT,
+      revoked_at      TEXT,
+      revoked_reason  TEXT
+    )
+    """,
+    "CREATE INDEX ix_oauth_grants_principal ON oauth_grants(principal_id)",
+    # One row per refresh token issued, so a token handed out inside the reuse grace
+    # window stays valid until it is itself used. Only the sha256 is stored.
+    """
+    CREATE TABLE oauth_refresh_tokens (
+      token_hash  TEXT PRIMARY KEY,
+      grant_id    TEXT NOT NULL REFERENCES oauth_grants(id),
+      issued_at   TEXT NOT NULL,
+      expires_at  TEXT NOT NULL,
+      rotated_at  TEXT
+    )
+    """,
+    "CREATE INDEX ix_oauth_refresh_tokens_grant ON oauth_refresh_tokens(grant_id)",
+    # A single-use authorization code, bound to everything the token request must repeat.
+    """
+    CREATE TABLE oauth_codes (
+      code_hash       TEXT PRIMARY KEY,
+      grant_id        TEXT NOT NULL REFERENCES oauth_grants(id),
+      principal_id    TEXT NOT NULL REFERENCES principals(id),
+      client_id       TEXT NOT NULL,
+      redirect_uri    TEXT NOT NULL,
+      code_challenge  TEXT NOT NULL,
+      resource        TEXT NOT NULL,
+      expires_at      TEXT NOT NULL,
+      used_at         TEXT
+    )
+    """,
+    # A validated authorize request waiting for the person's Connect or Cancel. It belongs
+    # to the browser that opened it: ``binder_hash`` is the sha256 of that browser's cookie.
+    """
+    CREATE TABLE oauth_requests (
+      id              TEXT PRIMARY KEY,
+      binder_hash     TEXT NOT NULL,
+      client_id       TEXT NOT NULL,
+      redirect_uri    TEXT NOT NULL,
+      code_challenge  TEXT NOT NULL,
+      resource        TEXT NOT NULL,
+      state           TEXT NOT NULL,
+      created_at      TEXT NOT NULL,
+      expires_at      TEXT NOT NULL,
+      decided_at      TEXT
+    )
+    """,
+    "CREATE INDEX ix_oauth_requests_expires ON oauth_requests(expires_at)",
+    # An OAuth access token is an ordinary ``access_tokens`` row that names its grant, so
+    # the one resolver verifies it (DD-8) and a disconnect can find it.
+    "ALTER TABLE access_tokens ADD COLUMN oauth_grant_id TEXT REFERENCES oauth_grants(id)",
+    "CREATE INDEX ix_access_tokens_oauth_grant ON access_tokens(oauth_grant_id)",
+)
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "initial_schema", _INITIAL_SCHEMA),
     Migration(2, "attachments", _ATTACHMENTS_SCHEMA),
@@ -738,6 +807,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(11, "usage_counters", _USAGE_COUNTERS_SCHEMA),
     Migration(12, "bootstrap_description", _BOOTSTRAP_DESCRIPTION_SCHEMA),
     Migration(13, "sign_in_codes_and_invites", _SIGN_IN_CODES_AND_INVITES_SCHEMA),
+    Migration(14, "oauth", _OAUTH_SCHEMA),
 )
 
 

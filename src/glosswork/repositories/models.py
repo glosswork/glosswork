@@ -283,6 +283,10 @@ class AccessTokenRow:
     # site. ``None`` means "this token carries no label of its own", which is every row
     # that existed before migration 10 and every token minted without one.
     agent_label: str | None = None
+    # Change 61. The OAuth grant this access token was minted under, or ``None`` for a
+    # token a person made. A token with a grant reaches ``/mcp`` only, and disconnecting
+    # the app revokes it.
+    oauth_grant_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -477,3 +481,61 @@ class EmbeddingSyncResult:
     inserted: int
     reused: int
     deleted: int
+
+
+@dataclass(slots=True)
+class OAuthGrantRow:
+    """One person's connection of one app by sign-in (docs/DATA_MODEL.md section 2,
+    change 61). What Connected apps lists and Disconnect revokes."""
+
+    id: str
+    principal_id: str
+    client_id: str
+    agent_label: str
+    resource: str
+    created_at: str
+    last_used_at: str | None
+    revoked_at: str | None
+    revoked_reason: str | None
+
+
+@dataclass(slots=True)
+class OAuthRefreshTokenRow:
+    """One refresh token issued under a grant. Only its sha256 is stored."""
+
+    token_hash: str
+    grant_id: str
+    issued_at: str
+    expires_at: str
+    rotated_at: str | None
+
+
+@dataclass(slots=True)
+class OAuthCodeRow:
+    """A single-use authorization code. Only its sha256 is stored."""
+
+    code_hash: str
+    grant_id: str
+    principal_id: str
+    client_id: str
+    redirect_uri: str
+    code_challenge: str
+    resource: str
+    expires_at: str
+    used_at: str | None
+
+
+@dataclass(slots=True)
+class OAuthRequestRow:
+    """A validated authorize request waiting for the person's decision."""
+
+    id: str
+    binder_hash: str
+    client_id: str
+    redirect_uri: str
+    code_challenge: str
+    resource: str
+    state: str
+    created_at: str
+    expires_at: str
+    decided_at: str | None

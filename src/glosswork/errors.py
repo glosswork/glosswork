@@ -266,7 +266,12 @@ class InsufficientScopeError(GlossworkError):
 
     @classmethod
     def for_session_only(
-        cls, operation: str, actual_auth_method: str, scope: str
+        cls,
+        operation: str,
+        actual_auth_method: str,
+        scope: str,
+        *,
+        why: str = "a personal access token cannot change a password.",
     ) -> InsufficientScopeError:
         """A **credential kind** refusal rather than a scope one: the
         credential's scope was never the problem, and a personal access token must
@@ -282,8 +287,7 @@ class InsufficientScopeError(GlossworkError):
         exc = cls.__new__(cls)
         GlossworkError.__init__(
             exc,
-            f"{operation} can only be done from a signed-in browser session; a "
-            "personal access token cannot change a password.",
+            f"{operation} can only be done from a signed-in browser session; {why}",
             {
                 "operation": operation,
                 "required_auth_method": "session",
