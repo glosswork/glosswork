@@ -345,12 +345,18 @@ outside both numbers. So the report carries the probe and so does this section. 
 20 ms, over a published loopback port, with the volume already migrated except where the
 table says otherwise. A number recorded without its probe measures the probe.
 
-**The embedding model is not the cost.** Measured separately: the same start with
-`GW_EMBEDDING_ENABLED=false` came in roughly a twentieth lower, so building the ONNX session is a
-small part of this. Lazy-loading the model, the obvious way to make cold start faster, is not the
-lever it looks like. The rest is interpreter start, imports, `check_search_extensions`, the
-migration runner and uvicorn binding. That comparison is not in the committed report, which measures
-the shipping configuration only.
+**The port opens before the embedding model and the sign-in dummy hash are built** (change 66).
+Before it, the lifespan built both ahead of the bind. Measured in the image on a Docker VM limited
+to 0.25 CPU and 512 MB, a stand-in for a shared-cpu-1x machine and not a Fly number: the lifespan
+took about 4 s, of which the service bundle was about 3 s (the Argon2 dummy hash a little over
+1 s, the ONNX session, tokenizers and their imports about 1 s, the OIDC HTTP client a third of a
+second). Both
+slow pieces now run on background threads, and `/readyz` stays 503 until the model is loaded.
+On a laptop with a warm page cache the model is a small part of a cold start, as an earlier
+comparison with `GW_EMBEDDING_ENABLED=false` showed. A hosted machine reads the 133 MB model from a
+cold disk, and a production trace (CP-25, 2026-12-06) saw about 10 s in application startup there.
+Python imports before the lifespan (6 to 12 s at that CPU limit) are unchanged and are the floor for
+how soon the port can open.
 
 **This is a local number and it is not a hosted one.** It is a Docker VM on the platform
 in "Platform and corpus", with the image layers already on the host, a local volume and a

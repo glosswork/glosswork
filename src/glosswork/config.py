@@ -12,6 +12,10 @@ from urllib.parse import urlparse
 from pydantic import AwareDatetime, Field, TypeAdapter, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+#: The port the container's server listens on (``entrypoint.py``). Named so startup work
+#: that must wait for the bind can probe it (change 66).
+LISTEN_PORT = 8000
+
 
 class ConfigError(Exception):
     """Raised when environment configuration is invalid. Message names the offending variable."""

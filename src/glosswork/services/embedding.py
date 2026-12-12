@@ -21,11 +21,16 @@ time (DD-32). The model artifact is located by configuration, never downloaded
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+import threading
+import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
 from glosswork.config import ConfigError
+from glosswork.logging import get_logger
+
+logger = get_logger(__name__)
 
 # The prefix the bge model card requires on search queries. Defined once, applied in
 # exactly one method.
@@ -75,6 +80,28 @@ def _bounded_intra_op_threads() -> int:
     return max(1, min(4, cores // 2))
 
 
+def require_model_files(model_dir: Path, model_name: str) -> tuple[Path, Path]:
+    """The bundled model's two files, or a ``ConfigError`` naming ``GW_MODEL_DIR``.
+
+    Split out of :class:`OnnxBgeProvider` so a deferred provider can refuse a missing
+    model at startup, before the port opens, without paying for the load.
+    """
+    directory = model_dir / model_name
+    onnx_path = directory / "model.onnx"
+    tokenizer_path = directory / "tokenizer.json"
+    missing = [p.name for p in (onnx_path, tokenizer_path) if not p.is_file()]
+    if missing:
+        raise ConfigError(
+            f"GW_MODEL_DIR: {', '.join(missing)} not found in {directory}. "
+            "The embedding model is baked into the image at build time and "
+            "is never downloaded at runtime. In a source checkout, fetch it with "
+            "'uv run python scripts/fetch_model.py'; in a container, check that "
+            "GW_MODEL_DIR points at the directory the image copied the model into, "
+            "or set GW_EMBEDDING_ENABLED=false to run without semantic search."
+        )
+    return onnx_path, tokenizer_path
+
+
 class OnnxBgeProvider:
     """bge-small-en-v1.5 over onnxruntime, with CLS pooling and L2 normalization."""
 
@@ -90,19 +117,7 @@ class OnnxBgeProvider:
         import onnxruntime as ort
         from tokenizers import Tokenizer
 
-        directory = model_dir / model_name
-        onnx_path = directory / "model.onnx"
-        tokenizer_path = directory / "tokenizer.json"
-        missing = [p.name for p in (onnx_path, tokenizer_path) if not p.is_file()]
-        if missing:
-            raise ConfigError(
-                f"GW_MODEL_DIR: {', '.join(missing)} not found in {directory}. "
-                "The embedding model is baked into the image at build time and "
-                "is never downloaded at runtime. In a source checkout, fetch it with "
-                "'uv run python scripts/fetch_model.py'; in a container, check that "
-                "GW_MODEL_DIR points at the directory the image copied the model into, "
-                "or set GW_EMBEDDING_ENABLED=false to run without semantic search."
-            )
+        onnx_path, tokenizer_path = require_model_files(model_dir, model_name)
 
         options = ort.SessionOptions()
         options.intra_op_num_threads = intra_op_num_threads or _bounded_intra_op_threads()
@@ -219,3 +234,101 @@ def build_provider(
 ) -> EmbeddingProvider:
     """Construct the real provider and refuse a dimension the storage cannot hold."""
     return require_supported_dimensions(OnnxBgeProvider(model_dir, model_name), expected_dimensions)
+
+
+#: The longest a search waits for the model to finish loading (change 66).
+QUERY_WAIT_SECONDS = 30.0
+
+
+class DeferredProvider:
+    """A provider whose model loads on a background thread (change 66).
+
+    A stopped hosted workspace must accept connections before Fly's proxy gives up
+    (about 9 s), and building the ONNX session is the slow part of startup, so the
+    process opens its port first and loads the model after. ``model_id`` is known
+    without the model and answers at once. Anything that needs the model
+    (``token_offsets``, ``embed_query``, ``embed_passages``, ``dimensions``) starts the
+    load if nobody has, **waits** for it (a search for at most ``QUERY_WAIT_SECONDS``), and
+    re-raises the load error if it failed: a search that lands in the first seconds is slow,
+    not an error. ``/readyz`` reads ``is_ready`` and ``load_error`` and stays 503 until the
+    model is loaded.
+    """
+
+    def __init__(self, model_id: str, loader: Callable[[], EmbeddingProvider]) -> None:
+        self._model_id = model_id
+        self._loader = loader
+        self._lock = threading.Lock()
+        self._started = False
+        self._loaded = threading.Event()
+        self._provider: EmbeddingProvider | None = None
+        self._error: BaseException | None = None
+
+    @property
+    def model_id(self) -> str:
+        return self._model_id
+
+    @property
+    def is_ready(self) -> bool:
+        return self._loaded.is_set() and self._error is None
+
+    @property
+    def load_error(self) -> BaseException | None:
+        return self._error
+
+    def start(self) -> None:
+        """Begin the load on a daemon thread, once. Returns at once."""
+        with self._lock:
+            if self._started:
+                return
+            self._started = True
+        threading.Thread(target=self._load, name="embedding-model-load", daemon=True).start()
+
+    def _load(self) -> None:
+        began = time.monotonic()
+        try:
+            self._provider = self._loader()
+            logger.info("embedding_model_loaded", seconds=round(time.monotonic() - began, 2))
+        except BaseException as exc:
+            self._error = exc
+            logger.error("embedding_model_load_failed", error=f"{type(exc).__name__}: {exc}")
+        finally:
+            self._loaded.set()
+
+    def _ready_provider(self, timeout: float | None = None) -> EmbeddingProvider:
+        self.start()
+        if not self._loaded.wait(timeout):
+            raise TimeoutError(
+                f"The embedding model was not ready after {timeout:g} s. Try again shortly, "
+                "or search in keyword mode, which does not need it."
+            )
+        if self._error is not None:
+            raise self._error
+        assert self._provider is not None
+        return self._provider
+
+    @property
+    def dimensions(self) -> int:
+        return self._ready_provider().dimensions
+
+    def token_offsets(self, text: str) -> list[tuple[int, int]]:
+        return self._ready_provider().token_offsets(text)
+
+    def embed_query(self, text: str) -> list[float]:
+        # The one caller on a request path, so the one bounded wait: a search never waits
+        # on the model without limit. The worker's calls wait as long as the load takes.
+        return self._ready_provider(QUERY_WAIT_SECONDS).embed_query(text)
+
+    def embed_passages(self, texts: Sequence[str]) -> list[list[float]]:
+        return self._ready_provider().embed_passages(texts)
+
+
+def build_deferred_provider(model_dir: Path, model_name: str) -> DeferredProvider:
+    """The real provider, loaded in the background.
+
+    A missing model still fails here, synchronously, exactly as it did before: only the
+    slow part (the session, the tokenizers and the dimension check) is deferred.
+    """
+    require_model_files(model_dir, model_name)
+    return DeferredProvider(
+        f"{model_name}@{MODEL_REVISION}", lambda: build_provider(model_dir, model_name)
+    )
