@@ -608,11 +608,39 @@ Commands run from the repository root. Test file names are the ones this change 
 - **AC13 Desktop extension.** The kit's `.mcpb`, pointed at the test workspace with a wrong
   `gw_pat_` token, shows the token error and opens no browser.
 
+### Accept output (2026-12-11, build run, on the build machine)
+
+Fences: AC8 cannot fail on the tree before this change, by construction.
+
+```
+AC1  npm --prefix web run e2e -- --project=e2e oauth-connect.spec.ts      1 passed (38.5s)
+AC2  uv run pytest -q tests/test_oauth_discovery.py                         11 passed
+AC3  uv run pytest -q tests/test_oauth_authorize.py                         28 passed
+AC4  uv run pytest -q tests/test_oauth_tokens.py                            14 passed
+AC5  uv run pytest -q tests/test_oauth_clients.py                           11 passed
+AC6  uv run pytest -q tests/test_oauth_identity.py                          12 passed
+AC7  uv run pytest -q tests/test_oidc_flow.py tests/test_auth_routes.py     passed (in AC9)
+AC8  uv run pytest -q tests/test_oauth_off.py                               17 passed (fence)
+AC9  uv run pytest -q                    exit 0   2519 passed, 1 skipped, 3 xfailed
+     uv run ruff check .                 exit 0   All checks passed!
+     uv run ruff format --check .        exit 0   279 files already formatted
+     uv run mypy src                     exit 0   no issues in 93 source files
+     npm --prefix web run lint           exit 0
+     npm --prefix web run typecheck      exit 0
+     npm --prefix web run test           exit 0   113 files, 1333 tests passed
+     npm --prefix web run e2e -- --project=e2e   exit 0   131 passed, 1 flaky
+       (shell.spec.ts:140, the workspace block's live counts, passed on retry; it does not
+        touch anything this change adds)
+AC10-AC13  not run: they need the public test workspace, which waits on the maintainer.
+```
+
+Checklist: steps 1 to 12 done (step 1 as D9 says); step 13 waits on the maintainer; step 14 is
+this closeout.
+
 ## Baseline repaint
 
-Expected 0: the change adds a screen and a panel and no existing screen's layout changes. The
-Setup page gains a panel below the existing ones, so if a visual baseline covers the whole Setup
-page it repaints; the count is stated at build.
+**Measured 0.** The visual server runs with `GW_OAUTH_ENABLED` unset, so the Connected apps card
+renders nothing and the Setup page is unchanged.
 
 ## Adversarial pass
 
@@ -716,6 +744,46 @@ absent when it is unset (the migration still runs, which changes no behaviour).
 adversarial pass on the built change and a verifier, which the 2026-12-11 process dropped.
 
 ## Deviations from the approved plan
+
+Each is the smallest fix the code called for; none changes what a person is promised.
+
+- **D1. Discovered OIDC endpoints may be `http` on a loopback host** (plan: `https` only). The
+  end-to-end fake provider serves `http://localhost`. Elsewhere `https` is required, the same rule
+  as the `GW_BASE_URL` check.
+- **D2. The fake provider moved to Entra's endpoint layout instead of adding a second provider**
+  (checklist 2). The app takes one issuer, so one provider at `/oauth2/v2.0/...` proves the
+  non-`/v1/` path end to end; Okta's layout stays covered by `tests/test_oidc_flow.py`.
+- **D3. AC1 runs on its own end-to-end server** (port 8939, administrator
+  `e2e-oauth-admin@example.com`), not on the emailed-code server. Run beside
+  `email-code.spec.ts`, two workers asked one address for codes at once and each read the other's
+  code: both specs failed, `Expected: 1, Received: 2`. The invitee is a fresh address per attempt
+  and a `creator`, so Claude can make the list it writes in (`create_object_type`); a member being
+  refused an ungranted type is AC6.
+- **D4. The consent redirect carries `?app=claude|chatgpt`**, so the sign-in page can name the app
+  in C6 before the person can read the request. It grants nothing; the consent screen reads the
+  app from the stored request.
+- **D5. The OIDC transaction cookie carries the consent request id, not its path.** The callback
+  rebuilds `/workspace/connect/<id>` and checks the pattern again before redirecting.
+- **D6. The token handler reads its body through an async dependency** (`api_deps.raw_body`), so
+  the handler stays a plain `def` as `test_every_route_handler_is_sync_def_not_async_def` requires.
+- **D7. Status codes.** C3 is `401 invalid_token`; C8 and a decision naming another person are
+  `409 conflict`. The signed-in OAuth routes declare `read` scope; session-only and administrator
+  checks are in `OAuthService`.
+- **D8. The Connected apps card learns whether the feature is on from the list's `404`**, rather
+  than from a new field on `/auth/modes`. Cost: with the setting off, opening Setup makes one
+  request that answers `404`.
+- **D9. Checklist 1 (new tests against the unfixed tree) was not run separately.** The AC2 to AC7
+  files import modules this change adds, so on the unfixed tree they fail at collection; the
+  OIDC discovery tests were measured there (5 failed, the loopback one passed as a fence). The AC8
+  tests are fences.
+- **D10. Pinned lists the plan did not name, each widened in a visible edit:** the migration
+  number lists in seven test files (the repository's convention for a new migration), the
+  constant-time-comparison module set (`services/oauth.py`: PKCE and the binder), `.env.example`
+  (three settings), the PRD line bound (626 to 632), and the one-attribution-primitive guard
+  (`connect/ConnectPage.tsx`, which names the person inside the consent sentence; the Connected
+  apps person column uses `Hand`).
+- **D11. A password reset is a revoke reason of its own** (`password reset`), beside the audit
+  design's five.
 
 ## Durable content moved out of this plan
 
