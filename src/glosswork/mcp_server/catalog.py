@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any, TypeVar
 
 from mcp.server import MCPServer
+from mcp.types import ToolAnnotations
 
 from glosswork.actor import Scope
 from glosswork.auth import scope_allows
@@ -28,6 +29,25 @@ READ_TOOLS_ABOVE_READ_SCOPE: frozenset[str] = frozenset(
     {"list_schema_proposals", "list_object_type_grants"}
 )
 
+# The tools that remove or overwrite what a caller may have wanted kept: deletes, unlinks,
+# revoked grants and the bulk update. Every other tool above ``read`` adds or edits a
+# single thing and is audited. Annotations are derived in :meth:`ToolCatalog.tool`, so a
+# tool cannot register without a title and a read-only or destructive hint.
+DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
+    {
+        "delete_record",
+        "delete_comment",
+        "unlink_records",
+        "revoke_object_type_grant",
+        "bulk_update_records",
+    }
+)
+
+
+def tool_title(name: str) -> str:
+    """``list_object_types`` -> ``List object types``."""
+    return name.replace("_", " ").capitalize()
+
 
 class ToolCatalog:
     def __init__(self, server: MCPServer) -> None:
@@ -41,7 +61,14 @@ class ToolCatalog:
         def decorator(fn: _Fn) -> _Fn:
             if fn.__name__ in self._scopes:
                 raise ValueError(f"tool {fn.__name__!r} registered twice")
-            self._server.tool()(fn)
+            read_only = scope == "read" or fn.__name__ in READ_TOOLS_ABOVE_READ_SCOPE
+            self._server.tool(
+                title=tool_title(fn.__name__),
+                annotations=ToolAnnotations(
+                    read_only_hint=read_only,
+                    destructive_hint=(not read_only) and fn.__name__ in DESTRUCTIVE_TOOLS,
+                ),
+            )(fn)
             self._scopes[fn.__name__] = scope
             return fn
 

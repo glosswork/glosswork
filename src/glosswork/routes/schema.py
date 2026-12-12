@@ -12,10 +12,9 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 
 from glosswork.actor import ActorContext
-from glosswork.api_deps import get_actor, get_services
+from glosswork.api_deps import StrictBody, get_actor, get_services
 from glosswork.envelopes import (
     describe_object_type_doc,
     field_doc,
@@ -37,7 +36,7 @@ router = APIRouter(prefix="/api/v1", tags=["schema"])
 # --------------------------------------------------------------------------- bodies
 
 
-class FieldSpecBody(BaseModel):
+class FieldSpecBody(StrictBody):
     """One field spec, used both for the initial field list on object-type creation
     and for the add-field route (docs/MCP_TOOLS.md section 5.3)."""
 
@@ -53,7 +52,7 @@ class FieldSpecBody(BaseModel):
     default: Any | None = None
 
 
-class CreateObjectTypeBody(BaseModel):
+class CreateObjectTypeBody(StrictBody):
     key: str
     name: str
     name_plural: str
@@ -68,12 +67,12 @@ class CreateObjectTypeBody(BaseModel):
     display_field_key: str | None = None
 
 
-class FieldUpdateBody(BaseModel):
+class FieldUpdateBody(StrictBody):
     changes: dict[str, Any]
     reason: str | None = None
 
 
-class ProposeSchemaChangeBody(BaseModel):
+class ProposeSchemaChangeBody(StrictBody):
     change_type: str
     object_type: str
     field_key: str | None = None
@@ -81,14 +80,14 @@ class ProposeSchemaChangeBody(BaseModel):
     reason: str | None = None
 
 
-class ApproveProposalBody(BaseModel):
+class ApproveProposalBody(StrictBody):
     null_non_coercible: bool = False
     create_missing_options: bool = False
     confirm_impact: dict[str, Any] | None = None
     decision_note: str | None = None
 
 
-class RejectProposalBody(BaseModel):
+class RejectProposalBody(StrictBody):
     decision_note: str | None = None
 
 
@@ -182,7 +181,7 @@ def update_field(
 # administrator.
 
 
-class GrantBody(BaseModel):
+class GrantBody(StrictBody):
     level: str
 
 

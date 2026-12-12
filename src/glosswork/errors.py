@@ -640,6 +640,28 @@ class PayloadTooLargeError(GlossworkError):
         self.limit_name = limit_name
 
 
+class InvalidHostError(GlossworkError):
+    """The ``/mcp`` ``Host`` allowlist refused the address the caller used.
+
+    Replaces the SDK's bare 421 ``Invalid Host header``. ``localhost`` and ``127.0.0.1``
+    are the same machine to a person and different strings to the allowlist, so the
+    message names the addresses the workspace does accept and the setting that adds one.
+    The allowlist is the workspace's own address, which a caller reaching it already knows.
+    """
+
+    code = "invalid_host"
+
+    def __init__(self, host: str | None, allowed_hosts: list[str]) -> None:
+        used = f"the address '{host}'" if host else "no address"
+        accepted = ", ".join(f"'{allowed}'" for allowed in allowed_hosts)
+        super().__init__(
+            f"This workspace's MCP endpoint was reached at {used}, which it does not accept. "
+            f"Connect with one of: {accepted}. An administrator can accept another address "
+            "with GW_MCP_ALLOWED_HOSTS.",
+            {"host": host, "allowed_hosts": allowed_hosts, "setting": "GW_MCP_ALLOWED_HOSTS"},
+        )
+
+
 class InternalError(GlossworkError):
     """Something this system did not classify (DD-19).
 
@@ -697,6 +719,7 @@ STATUS_BY_CODE: dict[str, int] = {
     "csrf_failed": 403,
     "rate_limited": 429,
     "payload_too_large": 413,
+    "invalid_host": 421,
     "internal_error": 500,
 }
 DEFAULT_ERROR_STATUS = 400

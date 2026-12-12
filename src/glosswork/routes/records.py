@@ -12,10 +12,9 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 
 from glosswork.actor import ActorContext
-from glosswork.api_deps import get_actor, get_services
+from glosswork.api_deps import StrictBody, get_actor, get_services
 from glosswork.envelopes import (
     bulk_update_doc,
     history_page_doc,
@@ -42,13 +41,13 @@ def _split_csv_param(value: str | None) -> list[str] | None:
     return [part.strip() for part in value.split(",") if part.strip()]
 
 
-class UpdateRecordBody(BaseModel):
+class UpdateRecordBody(StrictBody):
     values: dict[str, Any]
     expected_version: int | None = None
     force: bool = False
 
 
-class QueryBody(BaseModel):
+class QueryBody(StrictBody):
     filter: dict[str, Any] | None = None
     sort: list[dict[str, Any]] | None = None
     limit: int = DEFAULT_QUERY_LIMIT
@@ -58,13 +57,13 @@ class QueryBody(BaseModel):
     include_deleted: bool = False
 
 
-class BulkUpdateBody(BaseModel):
+class BulkUpdateBody(StrictBody):
     filter: dict[str, Any] | None = None
     values: dict[str, Any]
     dry_run: bool = False
 
 
-class LinkBody(BaseModel):
+class LinkBody(StrictBody):
     to_records: list[str]
 
 

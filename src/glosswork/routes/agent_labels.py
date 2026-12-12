@@ -10,10 +10,9 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 
 from glosswork.actor import ActorContext
-from glosswork.api_deps import get_actor, get_services
+from glosswork.api_deps import StrictBody, get_actor, get_services
 from glosswork.envelopes import agent_label_directory_doc
 from glosswork.scopes import require_role, require_scope
 from glosswork.serializers import agent_label_doc
@@ -26,7 +25,7 @@ ActorDep = Annotated[ActorContext, Depends(get_actor)]
 ServicesDep = Annotated[ServiceBundle, Depends(get_services)]
 
 
-class UpdateAgentLabelBody(BaseModel):
+class UpdateAgentLabelBody(StrictBody):
     display_name: str | None = None
     description: str | None = None
 

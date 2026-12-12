@@ -10,10 +10,9 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 
 from glosswork.actor import ActorContext
-from glosswork.api_deps import get_actor, get_services
+from glosswork.api_deps import StrictBody, get_actor, get_services
 from glosswork.envelopes import audit_search_result_doc, record_doc
 from glosswork.scopes import require_scope
 from glosswork.services import ServiceBundle
@@ -25,12 +24,12 @@ ActorDep = Annotated[ActorContext, Depends(get_actor)]
 ServicesDep = Annotated[ServiceBundle, Depends(get_services)]
 
 
-class RevertFieldBody(BaseModel):
+class RevertFieldBody(StrictBody):
     expected_version: int
     force: bool = False
 
 
-class RevertToVersionBody(BaseModel):
+class RevertToVersionBody(StrictBody):
     target_version: int
     expected_version: int
     force: bool = False

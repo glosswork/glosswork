@@ -44,6 +44,16 @@ export function parseApiError(error: unknown): ApiErrorEnvelope | null {
   return null;
 }
 
+/**
+ * The sentence to show a person for a refused request: the envelope's own `message` whatever
+ * its code (`workspace_read_only` carries the subscribe URL in it), else `fallback` for a network
+ * failure or a body that is not the envelope. Callers handle `version_conflict` before this,
+ * because that one opens the merge dialog instead of showing text.
+ */
+export function refusalMessage(error: unknown, fallback: string): string {
+  return parseApiError(error)?.message ?? fallback;
+}
+
 /** `error.status === 409` with `code: "version_conflict"` (`VersionConflictError`) — the one
  * case the table view treats specially (the merge dialog) rather than as a generic failure.
  * Returns the typed `details` payload, or `null` for any other error. */

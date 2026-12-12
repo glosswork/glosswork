@@ -8,10 +8,9 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
 
 from glosswork.actor import ActorContext
-from glosswork.api_deps import get_actor, get_services
+from glosswork.api_deps import StrictBody, get_actor, get_services
 from glosswork.envelopes import search_result_doc
 from glosswork.scopes import require_scope
 from glosswork.services import ServiceBundle
@@ -23,7 +22,7 @@ ActorDep = Annotated[ActorContext, Depends(get_actor)]
 ServicesDep = Annotated[ServiceBundle, Depends(get_services)]
 
 
-class SearchBody(BaseModel):
+class SearchBody(StrictBody):
     query: str
     object_types: list[str] | None = None
     filter: dict[str, Any] | None = None

@@ -674,7 +674,7 @@ def create_app(
             # envelope: without it REST would answer with a ``payload_too_large``
             # envelope while MCP kept the plain text, which is the
             # asymmetry DD-19 removed for the unclassified case.
-            endpoint=McpPayloadEnvelope(mcp_app, settings.max_request_bytes),
+            endpoint=McpPayloadEnvelope(mcp_app, settings.max_request_bytes, allowed_hosts),
             methods=["POST", "DELETE"],
             include_in_schema=False,
         )

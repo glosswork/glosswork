@@ -97,10 +97,19 @@ DISCOVERY_AND_PROMPT_METHODS = frozenset(
     {"ping", "prompts/get", "prompts/list", "server/discover", "subscriptions/listen"}
 )
 
+# Four methods the SDK declares and this server registers no handler for. Ungated, an
+# uncredentialed caller reached the SDK's own argument validation and every request wrote
+# an ERROR traceback to the application log. Gating them refuses the caller at the same
+# door as every other method, so the log stays quiet. Credential-only, like the sets above.
+UNREGISTERED_SDK_METHODS = frozenset(
+    {"completion/complete", "logging/setLevel", "resources/subscribe", "resources/unsubscribe"}
+)
+
 GATED_METHODS = (
     frozenset({"initialize", "tools/list", "tools/call"})
     | RESOURCE_METHODS
     | DISCOVERY_AND_PROMPT_METHODS
+    | UNREGISTERED_SDK_METHODS
 )
 
 
@@ -391,7 +400,11 @@ class McpAdapter:
             # being used where it does not belong.
             raise MCPError(code=INVALID_REQUEST, message=exc.message) from exc
 
-        if ctx.method in RESOURCE_METHODS or ctx.method in DISCOVERY_AND_PROMPT_METHODS:
+        if (
+            ctx.method in RESOURCE_METHODS
+            or ctx.method in DISCOVERY_AND_PROMPT_METHODS
+            or ctx.method in UNREGISTERED_SDK_METHODS
+        ):
             # Credential-only, and its own return. The tail below is
             # ``tools/call`` shape: it reads ``params["name"]`` and asks the catalog about
             # it. For a method that is not ``tools/call`` that name is ``""``, which the

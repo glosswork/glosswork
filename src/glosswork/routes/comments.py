@@ -11,10 +11,10 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from glosswork.actor import ActorContext
-from glosswork.api_deps import get_actor, get_services
+from glosswork.api_deps import StrictBody, get_actor, get_services
 from glosswork.envelopes import comment_doc, comments_page_doc
 from glosswork.scopes import require_scope
 from glosswork.services import ServiceBundle
@@ -26,7 +26,7 @@ Actor = Annotated[ActorContext, Depends(get_actor)]
 Services = Annotated[ServiceBundle, Depends(get_services)]
 
 
-class CommentBody(BaseModel):
+class CommentBody(StrictBody):
     body: str = Field(description="Markdown comment body (FR-C3).")
 
 

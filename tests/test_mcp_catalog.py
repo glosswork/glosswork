@@ -276,6 +276,28 @@ async def test_every_tool_and_parameter_has_a_description(
 
 
 @pytest.mark.anyio
+async def test_every_tool_carries_a_title_and_a_read_or_destructive_hint(
+    mcp_server: MCPServer, pat: dict[str, str]
+) -> None:
+    """Annotations are what lets a client auto-approve a read tool and warn on a delete."""
+    async with memory_session(mcp_server, token=pat["admin"]) as client:
+        listing = await client.list_tools()
+    for tool in listing.tools:
+        assert tool.title and tool.title.strip(), tool.name
+        assert tool.annotations is not None, tool.name
+        hints = (tool.annotations.read_only_hint, tool.annotations.destructive_hint)
+        assert None not in hints, tool.name
+        assert not (tool.annotations.read_only_hint and tool.annotations.destructive_hint), (
+            tool.name
+        )
+    by_name = {tool.name: tool for tool in listing.tools}
+    for name in READ_TOOLS:
+        assert by_name[name].annotations.read_only_hint is True, name  # type: ignore[union-attr]
+    assert by_name["delete_record"].annotations.destructive_hint is True  # type: ignore[union-attr]
+    assert by_name["create_record"].annotations.read_only_hint is False  # type: ignore[union-attr]
+
+
+@pytest.mark.anyio
 async def test_key_descriptions_say_what_the_checklist_requires(
     mcp_server: MCPServer, pat: dict[str, str]
 ) -> None:
