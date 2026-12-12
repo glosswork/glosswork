@@ -305,6 +305,18 @@ export const ROUTES_CLASH_DATA_DIR = routesClashCredential.dataDir;
 export const ROUTES_CLASH_AUTH_HEADER = { Authorization: `Bearer ${routesClashCredential.token}` };
 
 /**
+ * Connecting Claude by sign-in (change 61) runs against its own hosted-workspace server, with
+ * `GW_OAUTH_ENABLED` on, emailed codes through the shared fake relay, and its own first
+ * administrator. Its own server and address because the emailed-code server's administrator is
+ * signed in by `email-code.spec.ts` in a parallel worker: two specs asking one address for codes
+ * at once each read the other's code. The relay's record is shared, so the address must differ.
+ */
+export const OAUTH_PORT = 8939;
+export const OAUTH_BASE_URL = `http://localhost:${OAUTH_PORT}`;
+export const OAUTH_DATA_DIR = prepareBareDataDir("oauth");
+export const OAUTH_ADMIN_EMAIL = "e2e-oauth-admin@example.com";
+
+/**
  * Drives the real `/login` screen with an arbitrary local account's credentials, and waits for
  * the app shell's signed-in identity block to render before returning. No spec injects a session
  * cookie programmatically: at least one real, browser-driven sign-in through the login screen

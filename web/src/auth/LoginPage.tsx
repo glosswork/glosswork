@@ -12,11 +12,17 @@
  * with no message and no way on but a reload, which is what a new hosted customer saw on
  * opening their workspace from its ready email. It now says the workspace could not be reached,
  * offers Try again, and asks again on its own while waiting could help (`useAuthModes`).
+ *
+ * **Reached from a consent screen** (change 61), it says which app the person is connecting and
+ * that only invited people can connect (C6), and the OIDC button carries the screen's path so
+ * the provider's callback returns there. Neither sentence says whether an address has an
+ * account.
  */
 import { useState, type FormEvent } from "react";
 import { Navigate, useLocation, useNavigate, type Location } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { startOidcLogin } from "../api/auth";
+import { appNameFromHint, CONSENT_PATH_PATTERN } from "../api/oauth";
 import { Button } from "../ui/Button";
 import { fieldErrorClass, fieldLabelClass, inputClass } from "../ui/classes";
 import { useAuth } from "./useAuth";
@@ -74,6 +80,12 @@ export function LoginPage() {
     navigate(from?.pathname ?? "/", { replace: true });
   }
 
+  const from = (location.state as { from?: Location } | null)?.from;
+  const connecting =
+    from !== undefined && CONSENT_PATH_PATTERN.test(from.pathname)
+      ? appNameFromHint(new URLSearchParams(from.search).get("app"))
+      : null;
+
   const showCode = modes?.email_code === true;
   const showStandalone = modes?.standalone === true && !showCode;
   const showOidc = modes?.oidc === true;
@@ -102,6 +114,15 @@ export function LoginPage() {
               {retrying ? "Trying…" : "Try again"}
             </Button>
           </div>
+        )}
+
+        {connecting !== null && modes && (
+          <p data-testid="login-connecting" className="mb-4 text-center text-base text-ink-2">
+            You are signing in to connect {connecting}. Only people this workspace has invited can
+            connect.
+            {showCode &&
+              " If no code arrives, ask a workspace administrator to invite this address."}
+          </p>
         )}
 
         {showCode && <CodeSignInForm onSignedIn={goOn} />}
@@ -165,7 +186,7 @@ export function LoginPage() {
             variant="secondary"
             className="w-full justify-center"
             data-testid="login-oidc"
-            onClick={startOidcLogin}
+            onClick={() => startOidcLogin(connecting !== null ? from?.pathname : undefined)}
           >
             Sign in with Okta
           </Button>

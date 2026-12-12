@@ -73,6 +73,11 @@ const ALLOWED: Record<string, string> = {
   // this action about" prose the two rows above already carry, and an avatar inline in either
   // sentence would read no better there than in a deactivate confirmation.
   "people/ResetPasswordDialog.tsx": "names the subject inside its heading and revocation sentence",
+  // The same prose exemption once more (change 61). The consent screen names the person a
+  // connection will act as inside the sentence asking them to approve it ("...as you, Dana
+  // (dana@example.com)"), so they can see which account they are signed in as. The Connected
+  // apps rows draw the person through `Hand`.
+  "connect/ConnectPage.tsx": "names the person inside the consent sentence",
   // The Setup page's token table has an Agent column, and this is the one screen to render the
   // `agent_label` field itself rather than a principal. It is exempt because the cell describes a
   // **credential**, not an actor: the string is stored on the token at mint time, and until that
@@ -109,6 +114,7 @@ describe("docs/DESIGN.md 6: one attribution primitive", () => {
 
   it("pins the exemption list by equality, so widening it is a deliberate act", () => {
     expect(Object.keys(ALLOWED).sort()).toEqual([
+      "connect/ConnectPage.tsx",
       "filters/ValueInput.tsx",
       "people/PeopleTable.tsx",
       "people/ResetPasswordDialog.tsx",

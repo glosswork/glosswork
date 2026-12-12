@@ -27,6 +27,7 @@ import { SearchPage } from "./search/SearchPage";
 import { PeoplePage } from "./people/PeoplePage";
 import { SetupPage } from "./setup/SetupPage";
 import { LoginPage } from "./auth/LoginPage";
+import { ConnectPage } from "./connect/ConnectPage";
 import { RequireAuth } from "./auth/RequireAuth";
 import { useAuth } from "./auth/useAuth";
 import { Sidebar } from "./app/Sidebar";
@@ -48,6 +49,18 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      {/* The consent screen Claude or ChatGPT sends a person to (change 61). Signed in, but
+          outside the shell: the person arrived from another app and goes back to it. The
+          server answers this path with the SPA whether or not GW_OAUTH_ENABLED is on; off,
+          the screen's one read is a 404 and it shows the expired message. */}
+      <Route
+        path="/workspace/connect/:requestId"
+        element={
+          <RequireAuth>
+            <ConnectPage />
+          </RequireAuth>
+        }
+      />
       <Route
         path="/*"
         element={
